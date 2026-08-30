@@ -1,0 +1,458 @@
+/* ============================================================
+   Barangay Management System — Design System / Global Styles
+   Loaded after tailwind.build.css on every page (see header.php),
+   so rules here can safely refine/override utility defaults for
+   plain HTML elements that pages don't put utility classes on
+   (raw <input>, <select>, <textarea>, <table>, etc.) without
+   having to touch every module file individually.
+   ============================================================ */
+
+:root {
+  --brand-50:  #f2f9f4;
+  --brand-100: #e0f1e5;
+  --brand-200: #c1e2ca;
+  --brand-300: #93cba4;
+  --brand-400: #5fab77;
+  --brand-500: #3d8c57;
+  --brand-600: #2c7245;
+  --brand-700: #245c39;
+  --brand-800: #1f4a30;
+  --brand-900: #173824;
+
+  --surface-border: #e7ebe8;
+  --surface-bg: #f7f8f7;
+  --text-strong: #1f2a24;
+  --text-muted: #6b7a71;
+
+  --radius-sm: .5rem;
+  --radius-md: .75rem;
+  --radius-lg: 1rem;
+
+  --shadow-card: 0 1px 2px 0 rgba(15, 35, 22, .04), 0 1px 3px 0 rgba(15, 35, 22, .04);
+  --shadow-card-hover: 0 4px 14px -2px rgba(15, 35, 22, .09), 0 2px 6px -2px rgba(15, 35, 22, .05);
+  --shadow-popover: 0 10px 30px -8px rgba(15, 35, 22, .18), 0 4px 10px -4px rgba(15, 35, 22, .08);
+}
+
+html, body { background: var(--surface-bg); }
+body { color: var(--text-strong); }
+
+/* ---------- Scrollbars ---------- */
+#sidebar nav,
+main,
+#notifList {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148,163,184,.6) transparent;
+}
+#sidebar nav { scrollbar-color: rgba(255,255,255,.25) transparent; }
+#sidebar nav::-webkit-scrollbar,
+main::-webkit-scrollbar,
+#notifList::-webkit-scrollbar { width: 6px; height: 6px; }
+#sidebar nav::-webkit-scrollbar-track,
+main::-webkit-scrollbar-track,
+#notifList::-webkit-scrollbar-track { background: transparent; }
+#sidebar nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 999px; }
+main::-webkit-scrollbar-thumb,
+#notifList::-webkit-scrollbar-thumb { background: rgba(148,163,184,.5); border-radius: 999px; }
+#sidebar nav::-webkit-scrollbar-button,
+main::-webkit-scrollbar-button,
+#notifList::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+
+/* Prevent accidental horizontal scroll from wide tables/cards leaking into the page */
+main { overflow-x: hidden; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}
+
+/* ---------- Entrance animations ---------- */
+.anim-fade-down { animation: fadeDown .35s ease-out both; }
+.anim-fade-up { animation: fadeUp .35s ease-out both; }
+.anim-fade-in { animation: fadeIn .35s ease-out both; }
+
+@keyframes fadeDown { from { opacity:0; transform: translateY(-10px);} to {opacity:1; transform:none;} }
+@keyframes fadeUp   { from { opacity:0; transform: translateY(12px);} to {opacity:1; transform:none;} }
+@keyframes fadeIn   { from { opacity:0;} to {opacity:1;} }
+
+.stagger > * { animation: fadeUp .4s ease-out both; }
+.stagger > *:nth-child(1){animation-delay:.02s}
+.stagger > *:nth-child(2){animation-delay:.08s}
+.stagger > *:nth-child(3){animation-delay:.14s}
+.stagger > *:nth-child(4){animation-delay:.20s}
+.stagger > *:nth-child(5){animation-delay:.26s}
+.stagger > *:nth-child(6){animation-delay:.32s}
+
+/* ---------- Sidebar states ---------- */
+#sidebar.collapsed { width: 4.5rem; }
+#sidebar.collapsed .nav-label { display: none; }
+#sidebar.collapsed nav > div > p { display: none; }
+#sidebar.collapsed nav > div > div { display: flex; flex-direction: column; align-items: center; }
+#sidebar.collapsed a { justify-content: center; padding-left: 0; padding-right: 0; }
+
+/* Collapsed-sidebar tooltip: label shown via JS (see initSidebarTooltips in
+   app.js), appended to <body> so it isn't clipped by #sidebar nav's
+   overflow-y (which forces overflow-x to clip too, per the CSS overflow
+   spec — a plain CSS ::after here would render off-screen/invisible). */
+#sidebar.collapsed a { position: relative; }
+.sidebar-tooltip {
+  position: fixed;
+  background: var(--brand-900);
+  color: #fff;
+  padding: .35rem .65rem;
+  border-radius: .4rem;
+  font-size: .75rem;
+  white-space: nowrap;
+  box-shadow: var(--shadow-popover);
+  z-index: 70;
+  pointer-events: none;
+}
+
+/* Sidebar mobile open */
+#sidebar.open { transform: translateX(0); }
+
+/* Active nav item: left accent bar for a clearer, less "flat" indicator */
+.nav-link-active { position: relative; }
+.nav-link-active::before {
+  content: '';
+  position: absolute;
+  left: -.75rem;
+  top: .25rem;
+  bottom: .25rem;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--brand-300);
+}
+#sidebar.collapsed .nav-link-active::before { left: 0; }
+
+/* ---------- Tables ---------- */
+table.responsive-table { width: 100%; border-collapse: collapse; }
+table.responsive-table th {
+  text-align: left;
+  font-size: .7rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--text-muted);
+  font-weight: 700;
+  padding: .8rem 1rem;
+  background: #fafbfa;
+  border-bottom: 1px solid var(--surface-border);
+}
+table.responsive-table td {
+  padding: .85rem 1rem;
+  border-top: 1px solid #f1f4f1;
+  font-size: .875rem;
+  vertical-align: middle;
+}
+table.responsive-table tr:hover td { background: #f9fbf9; }
+
+/* ---------- Buttons ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  padding: .6rem 1.05rem;
+  border-radius: var(--radius-sm);
+  font-size: .85rem;
+  font-weight: 600;
+  line-height: 1.1;
+  border: 1px solid transparent;
+  transition: background-color .15s ease-out, border-color .15s ease-out, box-shadow .15s ease-out, transform .1s ease-out;
+  white-space: nowrap;
+}
+.btn:active { transform: translateY(1px); }
+.btn:disabled, .btn[disabled] { opacity: .55; cursor: not-allowed; transform: none; }
+.btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(44, 114, 69, .28);
+}
+
+.btn-primary { background: var(--brand-600); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--brand-700); }
+
+.btn-secondary { background: #f1f4f1; color: #33413a; border-color: #e7ebe7; }
+.btn-secondary:hover:not(:disabled) { background: #e6ebe6; }
+
+.btn-success { background: #16a34a; color: #fff; }
+.btn-success:hover:not(:disabled) { background: #15803d; }
+
+.btn-warning { background: #f59e0b; color: #fff; }
+.btn-warning:hover:not(:disabled) { background: #d97706; }
+
+.btn-danger { background: #dc2626; color: #fff; }
+.btn-danger:hover:not(:disabled) { background: #b91c1c; }
+
+.btn-outline { background: transparent; color: var(--brand-700); border-color: var(--brand-300); }
+.btn-outline:hover:not(:disabled) { background: var(--brand-50); }
+
+.btn-ghost { background: transparent; color: #4b5a52; }
+.btn-ghost:hover:not(:disabled) { background: #f1f4f1; }
+
+.btn-sm { padding: .4rem .75rem; font-size: .78rem; }
+
+/* ---------- Badges ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .22rem .65rem;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .01em;
+  line-height: 1.4;
+}
+.badge-success { background: #e7f6ec; color: #166534; }
+.badge-warning { background: #fef3e0; color: #92400e; }
+.badge-danger  { background: #fdecec; color: #991b1b; }
+.badge-info    { background: #e6f1fb; color: #1e40af; }
+.badge-neutral { background: #f1f4f1; color: #475049; }
+.badge-brand   { background: var(--brand-100); color: var(--brand-800); }
+
+/* ---------- Cards ---------- */
+.card {
+  background-color: #fff;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow .18s ease-out, transform .18s ease-out;
+}
+.card-hover:hover { box-shadow: var(--shadow-card-hover); transform: translateY(-1px); }
+
+/* ---------- Form controls ----------
+   Applies to plain HTML controls used throughout every module without a
+   dedicated class, so all forms across the system share one consistent
+   height, radius, border, and focus style. */
+input[type="text"],
+input[type="search"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+input[type="tel"],
+input[type="url"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"],
+input[type="month"],
+input[type="file"],
+select,
+textarea {
+  border: 1px solid #dde3de;
+  border-radius: var(--radius-sm);
+  background-color: #fff;
+  color: var(--text-strong);
+  transition: border-color .15s ease-out, box-shadow .15s ease-out;
+}
+input[type="text"]:focus,
+input[type="search"]:focus,
+input[type="email"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+input[type="tel"]:focus,
+input[type="url"]:focus,
+input[type="date"]:focus,
+input[type="datetime-local"]:focus,
+input[type="time"]:focus,
+input[type="month"]:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--brand-500);
+  box-shadow: 0 0 0 3px rgba(44, 114, 69, .16);
+}
+input::placeholder, textarea::placeholder { color: #9aa5a0; }
+label { color: #33413a; }
+
+/* Checkboxes/radios keep native sizing but pick up the brand accent color */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--brand-600); }
+
+/* ---------- Empty & loading states ---------- */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 3rem 1.5rem;
+  color: var(--text-muted);
+}
+.empty-state i { color: #c7d1cb; }
+
+.skeleton {
+  background: linear-gradient(90deg,#f1f5f9 25%,#e5e7eb 37%,#f1f5f9 63%);
+  background-size: 400% 100%;
+  animation: skeleton 1.4s ease infinite;
+  border-radius: .5rem;
+}
+@keyframes skeleton { 0%{background-position:100% 50%} 100%{background-position:0 50%} }
+
+/* ---------- Misc polish ---------- */
+::selection { background: var(--brand-200); color: var(--brand-900); }
+
+/* Larger touch targets on small screens for row action icon-buttons */
+@media (max-width: 640px) {
+  .btn { padding: .65rem 1rem; }
+}
+
+/* ---------- SweetAlert2 — modern theme ----------
+   Overrides the default SweetAlert2 look (used for logout/confirm/delete
+   dialogs and toasts across the whole system) so it matches the rest of the
+   design system instead of the library's stock rounded-blue styling. */
+.swal2-popup.swal-modern {
+  border-radius: 1.25rem !important;
+  padding: 2rem 1.75rem 1.75rem !important;
+  font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  box-shadow: var(--shadow-popover);
+}
+.swal2-popup.swal-modern .swal2-close { color: #9aa5a0; }
+.swal2-popup.swal-modern .swal2-title.swal-modern-title {
+  color: var(--text-strong);
+  font-size: 1.25rem;
+  font-weight: 700;
+  padding: 0;
+  margin-top: .25rem;
+}
+.swal2-popup.swal-modern .swal2-html-container.swal-modern-text {
+  color: var(--text-muted);
+  font-size: .9rem;
+  line-height: 1.5;
+  margin-top: .35rem;
+}
+.swal2-popup.swal-modern .swal2-icon.swal-modern-icon {
+  width: 3.5rem;
+  height: 3.5rem;
+  margin: 0 auto .5rem;
+  border-width: 2px;
+}
+.swal2-popup.swal-modern .swal2-icon.swal-modern-icon-question {
+  border-color: var(--brand-200);
+  color: var(--brand-600);
+  background: var(--brand-50);
+}
+.swal2-popup.swal-modern .swal2-icon.swal-modern-icon-warning {
+  border-color: #fde3b8;
+  color: #b45309;
+  background: #fef7e8;
+}
+.swal2-popup.swal-modern .swal2-icon.swal-modern-icon-error {
+  border-color: #fbd0d0;
+  color: #b91c1c;
+  background: #fdf1f1;
+}
+.swal2-popup.swal-modern .swal2-icon.swal-modern-icon-success {
+  border-color: var(--brand-200);
+  color: var(--brand-600);
+  background: var(--brand-50);
+}
+.swal2-popup.swal-modern .swal2-icon .swal2-icon-content { font-size: 1.75rem; }
+.swal2-popup.swal-modern .swal2-actions.swal-modern-actions {
+  gap: .6rem;
+  margin-top: 1.5rem;
+  width: 100%;
+}
+.swal2-popup.swal-modern .swal2-actions.swal-modern-actions .btn { min-width: 6.5rem; }
+.swal2-backdrop-show { background: rgba(15, 35, 22, .45) !important; backdrop-filter: blur(2px); }
+
+.swal2-popup.swal-modern-toast {
+  border-radius: .85rem !important;
+  box-shadow: var(--shadow-popover) !important;
+  font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+.swal2-popup.swal-modern-toast .swal2-title { font-size: .85rem; font-weight: 600; color: var(--text-strong); }
+
+/* ===== Auth pages (login/register) — modern blurred-logo background ===== */
+.bg-auth {
+  background:
+    radial-gradient(circle at 15% 15%, rgba(93,171,119,.25), transparent 45%),
+    radial-gradient(circle at 85% 85%, rgba(36,92,57,.35), transparent 50%),
+    linear-gradient(160deg, var(--brand-900) 0%, var(--brand-800) 45%, var(--brand-700) 100%);
+}
+.auth-bg-logo {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 0;
+  pointer-events: none;
+}
+.auth-bg-logo img,
+.auth-bg-logo i {
+  width: min(70vw, 640px);
+  height: min(70vw, 640px);
+  object-fit: cover;
+  filter: blur(28px) saturate(1.1);
+  opacity: .35;
+  transform: scale(1.15);
+}
+.auth-bg-logo i {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: min(40vw, 380px);
+  color: rgba(255,255,255,.18);
+  filter: blur(6px);
+}
+.auth-bg-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(180deg, rgba(10,26,16,.35) 0%, rgba(10,26,16,.55) 100%);
+  pointer-events: none;
+}
+.auth-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(70px);
+  z-index: 1;
+  pointer-events: none;
+  opacity: .55;
+}
+.auth-blob-1 {
+  width: 22rem; height: 22rem;
+  top: -6rem; left: -6rem;
+  background: radial-gradient(circle, var(--brand-400), transparent 70%);
+}
+.auth-blob-2 {
+  width: 26rem; height: 26rem;
+  bottom: -8rem; right: -8rem;
+  background: radial-gradient(circle, var(--brand-200), transparent 70%);
+}
+.glass-card {
+  position: relative;
+  background: rgba(255,255,255,.88);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 1.25rem;
+  box-shadow: 0 20px 45px -15px rgba(10,26,16,.45), 0 0 0 1px rgba(255,255,255,.08);
+}
+@media (max-width: 480px) {
+  .auth-bg-logo img, .auth-bg-logo i { width: 85vw; height: 85vw; }
+}
+
+/* ===== Profile page — avatar with camera upload button ===== */
+.avatar-wrap {
+  position: relative;
+  width: 5rem;
+  height: 5rem;
+}
+.avatar-cam-btn {
+  position: absolute;
+  bottom: -0.15rem;
+  right: -0.15rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  background: var(--brand-600);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  border: 2px solid #fff;
+  transition: background .15s ease;
+}
+.avatar-cam-btn:hover { background: var(--brand-700); }
