@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+if (isset($_GET['ajax'])) {
+    define('IS_AJAX_REQUEST', true);
+}
 require_once __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
 
@@ -20,8 +23,7 @@ function searchLikeParam(string $q): string
 {
     // Escape existing % and _ so user input can't inject extra wildcards,
     // then wrap with our own for a "contains" match.
-    $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q);
-    return '%' . $escaped . '%';
+    return likeParam($q);
 }
 
 /**
@@ -33,8 +35,24 @@ function runSearchCategory(string $permission, string $sql, array $params): arra
     if (!userHasPermission($permission)) {
         return [];
     }
+    // PDO's native (non-emulated) MySQL prepares do not allow the same named
+    // placeholder to appear more than once, which made every search fail with
+    // SQLSTATE[HY093]. Give each occurrence of :q its own placeholder, and bind
+    // LIMIT explicitly as an integer.
+    $n = 0;
+    $like = $params['q'];
+    $bindings = [];
+    $sql = preg_replace_callback('/:q\b/', function () use (&$n, &$bindings, $like) {
+        $name = ':q' . (++$n);
+        $bindings[$name] = $like;
+        return $name;
+    }, $sql);
     $stmt = db()->prepare($sql);
-    $stmt->execute($params);
+    foreach ($bindings as $name => $value) {
+        $stmt->bindValue($name, $value, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(':limit', (int)$params['limit'], PDO::PARAM_INT);
+    $stmt->execute();
     return $stmt->fetchAll();
 }
 
@@ -160,63 +178,63 @@ function searchRowToDisplay(string $category, array $row): array
                 'title' => trim($row['first_name'] . ' ' . $row['middle_name'] . ' ' . $row['last_name']),
                 'subtitle' => $row['resident_code'] . ' · ' . ($row['purok_name'] ?? '—'),
                 'status' => $row['resident_status'],
-                'url' => url('modules/residents/view.php?id=' . $row['id']),
+                'url' => url('modules/residents/view.php?id=' . (int)$row['id']),
             ];
         case 'Households':
             return [
                 'title' => $row['household_number'],
                 'subtitle' => 'Head: ' . ($row['head_name'] ?: '—') . ' · ' . ($row['purok_name'] ?? '—'),
                 'status' => null,
-                'url' => url('modules/households/index.php?view=' . $row['id']),
+                'url' => url('modules/households/index.php?q=' . urlencode((string)$row['household_number'])),
             ];
         case 'Certificates':
             return [
                 'title' => $row['request_number'] . ' — ' . $row['certificate_name'],
                 'subtitle' => $row['resident_name'],
                 'status' => $row['status'],
-                'url' => url('modules/certificates/index.php?view=' . $row['id']),
+                'url' => url('modules/certificates/index.php?q=' . urlencode((string)$row['request_number'])),
             ];
         case 'Businesses':
             return [
                 'title' => $row['business_name'],
                 'subtitle' => 'Owner: ' . ($row['owner_name'] ?: '—') . ($row['permit_number'] ? ' · ' . $row['permit_number'] : ''),
                 'status' => $row['status'],
-                'url' => url('modules/businesses/index.php?view=' . $row['id']),
+                'url' => url('modules/businesses/index.php?q=' . urlencode((string)$row['business_name'])),
             ];
         case 'Blotter Cases':
             return [
                 'title' => $row['blotter_number'] . ' — ' . $row['incident_type'],
                 'subtitle' => 'Complainant: ' . ($row['complainant_name'] ?: '—'),
                 'status' => $row['case_status'],
-                'url' => url('modules/blotter/index.php?view=' . $row['id']),
+                'url' => url('modules/blotter/view.php?id=' . (int)$row['id']),
             ];
         case 'Incident Reports':
             return [
                 'title' => $row['incident_number'] . ' — ' . $row['incident_type'],
                 'subtitle' => null,
                 'status' => $row['status'],
-                'url' => url('modules/incidents/index.php?view=' . $row['id']),
+                'url' => url('modules/incidents/index.php?q=' . urlencode((string)$row['incident_number'])),
             ];
         case 'Assistance Records':
             return [
                 'title' => $row['assistance_number'] . ' — ' . $row['assistance_name'],
                 'subtitle' => $row['resident_name'],
                 'status' => $row['status'],
-                'url' => url('modules/assistance/index.php?view=' . $row['id']),
+                'url' => url('modules/assistance/index.php?q=' . urlencode((string)$row['assistance_number'])),
             ];
         case 'Evacuation Records':
             return [
                 'title' => $row['household_number'] . ' @ ' . $row['center_name'],
                 'subtitle' => null,
                 'status' => $row['status'],
-                'url' => url('modules/disasters/index.php?view_evacuation=' . $row['id']),
+                'url' => url('modules/disasters/index.php?tab=records'),
             ];
         case 'Facilities':
             return [
                 'title' => $row['facility_name'],
                 'subtitle' => null,
                 'status' => $row['status'],
-                'url' => url('modules/facilities/index.php?view=' . $row['id']),
+                'url' => url('modules/facilities/index.php?q=' . urlencode((string)$row['facility_name'])),
             ];
         default:
             return ['title' => '#' . $row['id'], 'subtitle' => null, 'status' => null, 'url' => '#'];

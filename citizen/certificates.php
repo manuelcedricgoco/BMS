@@ -18,6 +18,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('error', 'Please select a certificate type and state your purpose.');
         redirect(url('citizen/certificates.php'));
     }
+    if (mb_strlen($purpose) > 255) {
+        flash('error', 'Please keep the purpose under 255 characters.');
+        redirect(url('citizen/certificates.php'));
+    }
+
+    // Guard against accidental double submissions / request flooding: the
+    // same resident may not file the same certificate type again while an
+    // earlier request for it is still being processed.
+    $dup = db()->prepare(
+        "SELECT request_number FROM certificate_requests
+         WHERE resident_id = ? AND certificate_type_id = ? AND status IN ('Pending','Under Review') LIMIT 1"
+    );
+    $dup->execute([$residentId, $typeId]);
+    if ($existingNum = $dup->fetchColumn()) {
+        flash('error', 'You already have a request for this certificate in progress (' . $existingNum . '). Please wait for it to be processed.');
+        redirect(url('citizen/certificates.php'));
+    }
 
     $feeStmt = db()->prepare("SELECT fee FROM certificate_types WHERE id = ? AND status = 'Active'");
     $feeStmt->execute([$typeId]);
@@ -30,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $attachmentPath = null;
     if (!empty($_FILES['attachment']['name'])) {
         try {
-            $attachmentPath = secureUpload($_FILES['attachment'], UPLOAD_ATTACHMENT_TYPES, 'certificates', 5 * 1024 * 1024);
+            $attachmentPath = secureUpload($_FILES['attachment'], UPLOAD_ATTACHMENT_TYPES, 'certificates', 5 * 1024 * 1024, true);
         } catch (UploadRejected $e) {
             flash('error', $e->getMessage());
             redirect(url('citizen/certificates.php'));
@@ -91,7 +108,7 @@ require_once __DIR__ . '/includes/layout-header.php';
       </div>
       <div class="sm:col-span-2">
         <label class="block text-sm font-medium text-gray-600 mb-1">Purpose</label>
-        <textarea name="purpose" rows="2" required placeholder="e.g. Employment requirement"
+        <textarea name="purpose" rows="2" required maxlength="255" placeholder="e.g. Employment requirement"
                   class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"></textarea>
       </div>
       <div class="sm:col-span-2">
@@ -122,7 +139,7 @@ require_once __DIR__ . '/includes/layout-header.php';
                 <?php endif; ?>
               </td>
               <td class="text-gray-400"><?= date('M d, Y', strtotime($r['requested_at'])) ?></td>
-              <td><?php if ($r['attachment_path']): ?><a href="<?= e(url($r['attachment_path'])) ?>" target="_blank" class="text-brand-600 hover:underline"><i class="fa-solid fa-paperclip"></i> View</a><?php else: ?>—<?php endif; ?></td>
+              <td><?php if ($r['attachment_path']): ?><a href="<?= e(url('modules/certificates/attachment.php?id=' . (int)$r['id'])) ?>" target="_blank" rel="noopener" class="text-brand-600 hover:underline"><i class="fa-solid fa-paperclip"></i> View</a><?php else: ?>—<?php endif; ?></td>
             </tr>
           <?php endforeach; ?>
           </tbody>

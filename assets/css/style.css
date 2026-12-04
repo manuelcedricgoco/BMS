@@ -402,7 +402,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand-600); }
   pointer-events: none;
 }
 .auth-blob {
-  position: absolute;
+  /* fixed, not absolute: fixed boxes never add scrollable overflow, so the
+     off-screen parts of the blobs can't make auth pages pan sideways. */
+  position: fixed;
   border-radius: 9999px;
   filter: blur(70px);
   z-index: 1;
@@ -456,3 +458,21 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand-600); }
   transition: background .15s ease;
 }
 .avatar-cam-btn:hover { background: var(--brand-700); }
+
+/* ---------- Modals ----------
+   Every modal is `<div id="...Modal" class="fixed inset-0 ... p-4"><div class="card ...">`.
+   Long forms (residents, businesses) used to run off short / landscape phone
+   screens with no way to reach the Save button; cap the card to the viewport
+   and let it scroll internally instead. */
+[id$="Modal"].fixed > .card {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Keyboard focus visibility for icon-only action buttons and links. */
+a:focus-visible, button:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--brand-600, #2563eb);
+  outline-offset: 2px;
+}

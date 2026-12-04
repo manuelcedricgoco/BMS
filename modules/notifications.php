@@ -1,5 +1,11 @@
 <?php
 declare(strict_types=1);
+// The header badge polls this endpoint every minute; that background poll
+// must not count as user activity or it would defeat the idle timeout.
+if (($_GET['poll'] ?? '') === '1') {
+    define('SKIP_ACTIVITY_TOUCH', true);
+}
+define('IS_AJAX_REQUEST', true);
 require_once __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
 

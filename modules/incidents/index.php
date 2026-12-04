@@ -21,6 +21,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $assignedUser = inputInt('assigned_user_id');
         if ($incidentType === '' || $incidentDate === '') {
             flash('error', 'Incident type and date are required.');
+        } elseif (!isValidDate($incidentDate) || $incidentDate > date('Y-m-d')) {
+            flash('error', 'Please enter a valid incident date (not in the future).');
+        } elseif ($incidentTime !== null && !isValidTime($incidentTime)) {
+            flash('error', 'Please enter a valid incident time.');
+        } elseif ($reporterId && !recordExists('residents', $reporterId)) {
+            flash('error', 'The selected reporter no longer exists.');
+        } elseif ($assignedUser && !recordExists('users', $assignedUser)) {
+            flash('error', 'The selected assignee no longer exists.');
         } elseif ($id) {
             $exists = db()->prepare("SELECT id FROM incident_reports WHERE id=?");
             $exists->execute([$id]);
@@ -54,7 +62,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $exists->execute([$id]);
         if (!$exists->fetch()) {
             flash('error', 'That incident report no longer exists.');
-        } elseif (in_array($status, $statuses, true) && $id) {
+        } elseif (!in_array($status, $statuses, true)) {
+            flash('error', 'Invalid incident status.');
+        } else {
             db()->prepare("UPDATE incident_reports SET status=? WHERE id=?")->execute([$status, $id]);
             auditLog('Incidents', 'StatusChange:' . $status, $id);
             flash('success', 'Incident status updated to ' . $status . '.');
@@ -87,7 +97,7 @@ $q = inputStr('q');
 $statusFilter = inputStr('status');
 $conds = ['1=1'];
 $params = [];
-if ($q !== '') { $conds[] = "(ir.incident_number LIKE ? OR ir.incident_type LIKE ? OR ir.location LIKE ?)"; $params[] = "%$q%"; $params[] = "%$q%"; $params[] = "%$q%"; }
+if ($q !== '') { $conds[] = "(ir.incident_number LIKE ? OR ir.incident_type LIKE ? OR ir.location LIKE ?)"; $params[] = likeParam($q); $params[] = likeParam($q); $params[] = likeParam($q); }
 if ($statusFilter !== '' && in_array($statusFilter, $statuses, true)) { $conds[] = "ir.status = ?"; $params[] = $statusFilter; }
 $where = 'WHERE ' . implode(' AND ', $conds);
 $page = max(1, inputInt('page', 1));
@@ -106,7 +116,7 @@ $stmt->execute($params);
 $incidents = $stmt->fetchAll();
 
 $residents = db()->query("SELECT id, first_name, last_name FROM residents WHERE resident_status='Active' ORDER BY last_name")->fetchAll();
-$users = db()->query("SELECT id, full_name FROM users WHERE status='Active' ORDER BY full_name")->fetchAll();
+$users = db()->query("SELECT u.id, u.full_name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.status='Active' AND r.role_name != 'Citizen' ORDER BY u.full_name")->fetchAll(); // staff only
 
 require_once __DIR__ . '/../../includes/header.php';
 ?>
@@ -148,7 +158,7 @@ require_once __DIR__ . '/../../includes/header.php';
           <td>
             <div class="flex items-center gap-2">
               <?php if (userHasPermission('incidents.edit')): ?>
-                <button onclick='openEditModal(<?= json_encode($i, JSON_HEX_APOS) ?>)' class="text-brand-600 hover:text-brand-800" title="Edit"><i class="fa-solid fa-pen"></i></button>
+                <button onclick="openEditModal(<?= e(jsonAttr($i)) ?>)" class="text-brand-600 hover:text-brand-800" title="Edit"><i class="fa-solid fa-pen"></i></button>
                 <form method="POST" class="inline-flex items-center gap-1">
                   <?= csrfField() ?><input type="hidden" name="action" value="status"><input type="hidden" name="id" value="<?= (int)$i['id'] ?>">
                   <select name="status" onchange="this.form.submit()" class="border rounded text-xs px-1 py-1">
@@ -170,6 +180,7 @@ require_once __DIR__ . '/../../includes/header.php';
     </table></div>
     <?php endif; ?>
   </div>
+  <?= paginationLinks($p, ['q' => $q, 'status' => $statusFilter]) ?>
 </div>
 
 <div id="irModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">

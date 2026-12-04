@@ -129,27 +129,48 @@ that one function — no call site changes.
 
 ## Setup
 
-1. Copy this whole folder into `htdocs/barangay_management_system/`.
-2. Import `database/schema.sql` into MySQL/MariaDB (unchanged from what you
-   provided — no schema modifications were made), then apply any needed
-   migration files from `database/` in order (`migration_phase1-4.sql`,
-   `migration_phase5_notifications.sql`, `migration_phase6_official_user_link.sql`).
-3. Edit `config/database.php` if your DB host/user/password differ from the
-   XAMPP defaults (`127.0.0.1` / `root` / empty password).
+1. Copy this whole folder into `htdocs/barangay_management_system/`
+   (Apache with `AllowOverride All`, so the bundled `.htaccess` files apply).
+2. Create the database and import `database/schema.sql`. It already contains
+   the phase 1–4 base changes, so on a **fresh install** apply only these, in
+   order:
+   1. `database/migration_phase4_citizen_portal.sql`
+   2. `database/migration_phase5_notifications.sql`
+   3. `database/migration_phase6_official_user_link.sql`
+   4. `database/migration_phase7_security_indexes.sql` (indexes for login /
+      registration throttling — additive, safe on a live database)
+
+   On an **existing** database created from an older dump, apply only the
+   migrations you have not run yet (`migration_phase1-4.sql` first if your
+   dump predates it). All migrations are additive; each documents its rollback.
+   The `database/database_*.sql` files are byte-for-byte copies of the files
+   above, kept for backwards compatibility.
+3. Copy `.env.example` to `.env` and set the database credentials and
+   `APP_ENV`. Never commit `.env`.
 4. Visit `http://localhost/barangay_management_system/`.
-5. Log in with the seeded admin account (`admin` / the password behind the hash
-   already in your dump — reset it via SQL if you don't know it:
-   `UPDATE users SET password = '$2y$10$...' WHERE username='admin';` using a
-   hash from PHP's `password_hash('yourpassword', PASSWORD_DEFAULT)`).
+5. Log in with the seeded `admin` account. If you don't know its password,
+   reset it via SQL with a hash from PHP's
+   `password_hash('yourpassword', PASSWORD_DEFAULT)`:
+   `UPDATE users SET password = '$2y$10$...' WHERE username='admin';`
+6. If you change Tailwind classes in PHP files, rebuild the stylesheet:
+   `npx tailwindcss@3 -c tailwind.config.js -i input.css -o assets/css/tailwind.build.css --minify`
 
 ## Notes
 
-- Public registration (`register.php`) assigns the lowest-privilege role
-  (`Staff`) automatically — change `DEFAULT_REGISTRATION_ROLE_NAME` at the top
-  of that file if you'd rather require admin approval instead (the schema has
-  no "pending" user status, so that would need a small schema addition).
-- File upload handling (for announcement images, profile photos, incident
-  attachments) is not wired up yet — `assets/uploads/.htaccess` is in place to
-  block script execution there whenever you add it, but the upload code itself
-  (extension/MIME validation, randomized filenames) still needs to be written
-  per module.
+- Public staff registration (`register.php`) creates accounts with
+  `status = Pending` and the lowest staff role (`DEFAULT_REGISTRATION_ROLE_NAME`);
+  an administrator must approve them in **Users**. Set
+  `PUBLIC_REGISTRATION_ENABLED=false` to close it.
+- Citizen portal registration (`citizen/register.php`) verifies the resident
+  code, last name and birth date, and also requires approval.
+- Uploads go through `includes/uploads.php` (extension + MIME checks,
+  random names). Citizen supporting documents are stored outside the web
+  root in `storage/uploads/` and are only served through
+  `modules/certificates/attachment.php` after an ownership/permission check.
+- Sessions expire after `SESSION_IDLE_TIMEOUT` seconds of inactivity
+  (default 1800). Deactivated or demoted users lose access on their next
+  request.
+- Login is locked for 5 minutes after 5 failed attempts per username or 20
+  per IP address; this is stored in the database, so clearing cookies does
+  not reset it.
+- See `docs/AUDIT_REPORT.md` for the latest audit findings and fixes.

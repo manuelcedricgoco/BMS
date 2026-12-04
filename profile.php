@@ -11,8 +11,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $newPassword = (string)($_POST['new_password'] ?? '');
     $currentPassword = (string)($_POST['current_password'] ?? '');
 
-    if ($fullName === '') {
-        flash('error', 'Full name is required.');
+    $emailTaken = false;
+    if ($email !== null) {
+        $dup = db()->prepare("SELECT 1 FROM users WHERE email = ? AND id != ?");
+        $dup->execute([$email, $_SESSION['user_id']]);
+        $emailTaken = (bool)$dup->fetchColumn();
+    }
+
+    if ($fullName === '' || mb_strlen($fullName) > 150) {
+        flash('error', 'Full name is required (150 characters max).');
+    } elseif ($email !== null && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        flash('error', 'Please enter a valid email address.');
+    } elseif ($emailTaken) {
+        flash('error', 'That email address is already used by another account.');
     } else {
         $stmt = db()->prepare("SELECT password, profile_image FROM users WHERE id=?");
         $stmt->execute([$_SESSION['user_id']]);
@@ -20,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($newPassword !== '') {
             if (!password_verify($currentPassword, $row['password'])) {
+                auditLog('Users', 'PasswordChangeFailed', (int)$_SESSION['user_id']);
                 flash('error', 'Current password is incorrect.');
                 redirect('profile.php');
             }
@@ -62,7 +74,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($newImagePath) {
             $_SESSION['user']['profile_image'] = $newImagePath;
         }
-        auditLog('Users', 'UpdateProfile', (int)$_SESSION['user_id']);
+        if ($newPassword !== '') {
+            // Rotate the session id after a credential change.
+            session_regenerate_id(true);
+        }
+        auditLog('Users', $newPassword !== '' ? 'UpdateProfile+Password' : 'UpdateProfile', (int)$_SESSION['user_id']);
         flash('success', 'Profile updated successfully.');
     }
     redirect('profile.php');
@@ -105,13 +121,13 @@ require_once __DIR__ . '/includes/header.php';
         </div>
         <p class="text-[11px] text-gray-400 mt-1">JPG, PNG or WEBP.</p>
       </div>
-      <div><label class="block text-xs font-medium text-gray-500 mb-1">Full Name</label><input name="full_name" value="<?= e($me['full_name']) ?>" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+      <div><label class="block text-xs font-medium text-gray-500 mb-1">Full Name</label><input name="full_name" required maxlength="150" value="<?= e($me['full_name']) ?>" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
       <div><label class="block text-xs font-medium text-gray-500 mb-1">Username</label><input disabled value="<?= e($me['username']) ?>" class="w-full border rounded-lg px-3 py-2 text-sm bg-gray-50 text-gray-400"></div>
       <div><label class="block text-xs font-medium text-gray-500 mb-1">Email</label><input type="email" name="email" value="<?= e($me['email'] ?? '') ?>" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
       <hr class="my-3">
       <p class="text-xs text-gray-400">Leave password fields blank to keep your current password.</p>
-      <div><label class="block text-xs font-medium text-gray-500 mb-1">Current Password</label><input type="password" name="current_password" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
-      <div><label class="block text-xs font-medium text-gray-500 mb-1">New Password</label><input type="password" name="new_password" minlength="8" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+      <div><label class="block text-xs font-medium text-gray-500 mb-1">Current Password</label><input type="password" name="current_password" autocomplete="current-password" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+      <div id="password"><label class="block text-xs font-medium text-gray-500 mb-1">New Password</label><input type="password" name="new_password" minlength="8" autocomplete="new-password" class="w-full border rounded-lg px-3 py-2 text-sm"><p class="text-[11px] text-gray-400 mt-1">At least 8 characters.</p></div>
       <button type="submit" class="btn btn-primary w-full justify-center">Save Changes</button>
     </form>
   </div>

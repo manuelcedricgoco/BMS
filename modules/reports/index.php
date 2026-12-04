@@ -62,7 +62,10 @@ switch ($report) {
 
     case 'certificates':
         $title = 'Certificate Requests Report';
-        $sql = "SELECT cr.request_number, CONCAT(r.first_name,' ',r.last_name) resident, ct.certificate_name, ct.fee,
+        // Fee is the amount actually charged on the request (cr.amount), not the
+        // certificate type's *current* fee — a later fee change must not rewrite
+        // historical revenue totals.
+        $sql = "SELECT cr.request_number, CONCAT(r.first_name,' ',r.last_name) resident, ct.certificate_name, cr.amount AS fee,
                        cr.status, cr.requested_at, cr.released_at
                 FROM certificate_requests cr
                 JOIN residents r ON r.id = cr.resident_id
@@ -176,7 +179,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     $out = fopen('php://output', 'w');
     fputcsv($out, array_values($columns));
     foreach ($rows as $row) {
-        fputcsv($out, array_map(fn($k) => $row[$k] ?? '', array_keys($columns)));
+        fputcsv($out, array_map(fn($k) => spreadsheetSafe($row[$k] ?? ''), array_keys($columns)));
     }
     fclose($out);
     auditLog('Reports', 'Export CSV: ' . $report);

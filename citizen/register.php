@@ -15,13 +15,12 @@ const CITIZEN_REG_LOCKOUT_SECONDS = 900;
 $errors = [];
 $old = ['resident_code' => '', 'last_name' => '', 'birth_date' => '', 'username' => '', 'email' => ''];
 
-$regKey = 'citizen_register|' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfVerify();
 
-    $regData = $_SESSION['reg_attempts'][$regKey] ?? null;
-    if ($regData && $regData['count'] >= CITIZEN_REG_MAX_ATTEMPTS && (time() - $regData['last']) < CITIZEN_REG_LOCKOUT_SECONDS) {
+    $throttled = registrationThrottled('Citizen Portal', CITIZEN_REG_MAX_ATTEMPTS, CITIZEN_REG_LOCKOUT_SECONDS);
+    if ($throttled) {
         $errors[] = 'Too many attempts from this location. Please try again later.';
     }
 
@@ -33,8 +32,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password  = (string)($_POST['password'] ?? '');
     $confirm   = (string)($_POST['confirm_password'] ?? '');
 
-    if ($old['resident_code'] === '' || $old['last_name'] === '' || $old['birth_date'] === '') {
-        $errors[] = 'Resident ID, last name, and birth date are all required to verify your identity.';
+    if ($old['resident_code'] === '' || $old['last_name'] === '' || !isValidDate($old['birth_date'])) {
+        $errors[] = 'Resident ID, last name, and a valid birth date are all required to verify your identity.';
     }
     if (!preg_match('/^[a-zA-Z0-9_.]{4,60}$/', $old['username'])) $errors[] = 'Username must be 4-60 characters (letters, numbers, dot, underscore).';
     if ($old['email'] !== '' && !filter_var($old['email'], FILTER_VALIDATE_EMAIL)) $errors[] = 'Please enter a valid email address.';
@@ -42,7 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($password !== $confirm) $errors[] = 'Passwords do not match.';
 
     $resident = null;
-    if (!$errors) {
+    if (!$errors && !$throttled) {
         // Identity verification: resident code + last name + birth date must
         // all match one Active resident. This is what stands in for a
         // physical ID check in the online flow — matching on a single
@@ -105,18 +104,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     trim($resident['first_name'] . ' ' . $resident['last_name']) . ' registered for portal access.',
                     'modules/users/index.php', 'fa-user-clock');
 
-                unset($_SESSION['reg_attempts'][$regKey]);
                 flash('success', 'Your account request was submitted. A barangay staff member will review and approve it before you can log in.');
                 redirect(url('login.php'));
             } catch (PDOException $e) {
-                $_SESSION['reg_attempts'][$regKey]['count'] = ($_SESSION['reg_attempts'][$regKey]['count'] ?? 0) + 1;
-                $_SESSION['reg_attempts'][$regKey]['last'] = time();
-                $errors[] = 'Could not submit your registration due to a system error. Please try again.';
+                recordRegistrationFailure('Citizen Portal');
+                $errors[] = 'Could not submit your registration. That username or email may already be registered — please try again.';
             }
         }
-    } elseif ($errors) {
-        $_SESSION['reg_attempts'][$regKey]['count'] = ($_SESSION['reg_attempts'][$regKey]['count'] ?? 0) + 1;
-        $_SESSION['reg_attempts'][$regKey]['last'] = time();
+    } elseif ($errors && empty($throttled)) {
+        recordRegistrationFailure('Citizen Portal');
     }
 }
 
@@ -133,7 +129,7 @@ $settings = systemSettings();
 <link rel="stylesheet" href="<?= e(url('assets/css/tailwind.build.css')) ?>">
 <link rel="stylesheet" href="<?= e(url('assets/css/style.css')) ?>">
 </head>
-<body class="min-h-screen relative flex items-center justify-center px-4 py-10 overflow-hidden bg-auth">
+<body class="min-h-screen relative flex items-center justify-center px-4 py-10 bg-auth">
   <div class="auth-bg-logo">
     <?php if (!empty($settings['barangay_logo'])): ?>
       <img src="<?= e(url($settings['barangay_logo'])) ?>" alt="">
@@ -166,7 +162,7 @@ $settings = systemSettings();
       <div class="bg-brand-50 border border-brand-100 rounded-lg p-3 space-y-3">
         <p class="text-xs font-semibold text-brand-700 uppercase tracking-wide">Step 1 · Verify your identity as a resident</p>
         <div>
-          <label class="block text-sm font-medium text-gray-600 mb-1">Resident ID (e.g. RES-000123)</label>
+          <label class="block text-sm font-medium text-gray-600 mb-1">Resident ID (e.g. RES-2026-0123)</label>
           <input type="text" name="resident_code" value="<?= e($old['resident_code']) ?>" required
                  class="w-full border rounded-lg px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500">
         </div>

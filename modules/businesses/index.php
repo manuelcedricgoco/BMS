@@ -23,8 +23,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'registration_date' => inputStr('registration_date') ?: null,
             'expiration_date' => inputStr('expiration_date') ?: null,
         ];
+        $ownerOk = db()->prepare("SELECT 1 FROM residents WHERE id=? AND resident_status='Active'");
+        $ownerOk->execute([$data['owner_resident_id'] ?: 0]);
+        $dupPermit = false;
+        if ($data['permit_number'] !== null) {
+            $d = db()->prepare("SELECT 1 FROM businesses WHERE permit_number=? AND id != ?");
+            $d->execute([$data['permit_number'], $id ?: 0]);
+            $dupPermit = (bool)$d->fetchColumn();
+        }
         if ($data['business_name'] === '' || !$data['owner_resident_id']) {
             flash('error', 'Business name and owner are required.');
+        } elseif (!$ownerOk->fetchColumn()) {
+            flash('error', 'The owner must be an active resident.');
+        } elseif ($data['purok_id'] && !recordExists('puroks', (int)$data['purok_id'])) {
+            flash('error', 'The selected purok no longer exists.');
+        } elseif (($data['registration_date'] !== null && !isValidDate($data['registration_date']))
+            || ($data['expiration_date'] !== null && !isValidDate($data['expiration_date']))) {
+            flash('error', 'Please enter valid registration and expiration dates.');
+        } elseif ($data['registration_date'] !== null && $data['expiration_date'] !== null && $data['expiration_date'] < $data['registration_date']) {
+            flash('error', 'The permit expiration date cannot be earlier than its registration date.');
+        } elseif ($data['contact_number'] !== null && !isValidPhone($data['contact_number'])) {
+            flash('error', 'Please enter a valid contact number.');
+        } elseif ($dupPermit) {
+            flash('error', 'That permit number is already recorded for another business.');
         } elseif ($id && !recordExists('businesses', $id)) {
             flash('error', 'That business no longer exists.');
         } elseif ($id) {
@@ -70,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $q = inputStr('q');
 $conds = ['1=1']; $params = [];
-if ($q !== '') { $conds[] = "(b.business_name LIKE ? OR b.permit_number LIKE ?)"; $params[] = "%$q%"; $params[] = "%$q%"; }
+if ($q !== '') { $conds[] = "(b.business_name LIKE ? OR b.permit_number LIKE ?)"; $params[] = likeParam($q); $params[] = likeParam($q); }
 $where = 'WHERE ' . implode(' AND ', $conds);
 $page = max(1, inputInt('page', 1));
 $countStmt = db()->prepare("SELECT COUNT(*) c FROM businesses b $where");
@@ -126,7 +147,7 @@ require_once __DIR__ . '/../../includes/header.php';
           <td>
             <div class="flex items-center gap-2">
               <?php if (userHasPermission('businesses.edit')): ?>
-                <button onclick='openModal(<?= json_encode($b, JSON_HEX_APOS) ?>)' class="text-brand-600 hover:text-brand-800"><i class="fa-solid fa-pen"></i></button>
+                <button onclick="openModal(<?= e(jsonAttr($b)) ?>)" class="text-brand-600 hover:text-brand-800"><i class="fa-solid fa-pen"></i></button>
                 <form method="POST" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="status"><input type="hidden" name="id" value="<?= (int)$b['id'] ?>">
                   <select name="status" onchange="this.form.submit()" class="border rounded text-xs px-1 py-1">
                     <?php foreach ($statuses as $s): ?><option value="<?= $s ?>" <?= $b['status']===$s?'selected':'' ?>><?= $s ?></option><?php endforeach; ?>
@@ -146,6 +167,7 @@ require_once __DIR__ . '/../../includes/header.php';
     </table></div>
     <?php endif; ?>
   </div>
+  <?= paginationLinks($p, ['q' => $q]) ?>
 </div>
 
 <div id="bModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">

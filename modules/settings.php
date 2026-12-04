@@ -35,6 +35,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('error', 'Barangay name and system name are required.');
         redirect('settings.php');
     }
+    if ($data['email'] !== null && !filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+        flash('error', 'Please enter a valid email address.');
+        redirect('settings.php');
+    }
 
     // Logo is optional on every save; only touch it if a new file was chosen.
     $newLogoPath = null;

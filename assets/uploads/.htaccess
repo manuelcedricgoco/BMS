@@ -1,0 +1,29 @@
+# Uploaded files are data, never code.
+Options -Indexes -ExecCGI
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+RemoveHandler .php .phtml .php3 .php4 .php5 .php7 .php8 .phar .pl .py .cgi .sh
+<FilesMatch "\.(php\d?|phtml|phar|pl|py|cgi|sh|shtml|html?|svg|js)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Citizen supporting documents (IDs, proofs) are personal data. New uploads
+# are stored outside the web root (storage/uploads); any legacy files that
+# still live here are only reachable through the permission-checked
+# modules/certificates/attachment.php endpoint.
+<IfModule mod_alias.c>
+    RedirectMatch 403 /assets/uploads/certificates/
+</IfModule>
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+</IfModule>
