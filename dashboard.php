@@ -5,16 +5,25 @@ requireLogin();
 
 $pageTitle = 'Dashboard';
 
-$cards = [
-    'Total Residents'   => ['fa-people-group', (int)db()->query("SELECT COUNT(*) c FROM residents WHERE resident_status='Active'")->fetch()['c']],
-    'Total Households'  => ['fa-house', (int)db()->query("SELECT COUNT(*) c FROM households WHERE status='Active'")->fetch()['c']],
-    'Total Puroks'      => ['fa-map-location-dot', (int)db()->query("SELECT COUNT(*) c FROM puroks WHERE status='Active'")->fetch()['c']],
-    'Active Officials'  => ['fa-user-tie', (int)db()->query("SELECT COUNT(*) c FROM barangay_officials WHERE status='Active'")->fetch()['c']],
-    'Pending Certificates' => ['fa-file-lines', (int)db()->query("SELECT COUNT(*) c FROM certificate_requests WHERE status='Pending'")->fetch()['c']],
-    'Pending Assistance'   => ['fa-hand-holding-heart', (int)db()->query("SELECT COUNT(*) c FROM assistance_records WHERE status='Pending'")->fetch()['c']],
-    'Open Blotter Cases'   => ['fa-scale-balanced', (int)db()->query("SELECT COUNT(*) c FROM blotter_cases WHERE case_status='Open'")->fetch()['c']],
-    'Upcoming Events'      => ['fa-calendar-days', (int)db()->query("SELECT COUNT(*) c FROM events WHERE status='Upcoming'")->fetch()['c']],
+// Each card: [icon, SQL, permission needed to see it, module link]. Cards for
+// modules the user cannot open are hidden (they previously showed e.g. blotter
+// counts to roles without blotter access), and each card links to its module.
+$cardDefs = [
+    'Total Residents'      => ['fa-people-group', "SELECT COUNT(*) FROM residents WHERE resident_status='Active'", 'residents.view', 'modules/residents/index.php'],
+    'Total Households'     => ['fa-house', "SELECT COUNT(*) FROM households WHERE status='Active'", 'households.view', 'modules/households/index.php'],
+    'Total Puroks'         => ['fa-map-location-dot', "SELECT COUNT(*) FROM puroks WHERE status='Active'", 'puroks.view', 'modules/puroks/index.php'],
+    'Active Officials'     => ['fa-user-tie', "SELECT COUNT(*) FROM barangay_officials WHERE status='Active'", 'officials.view', 'modules/officials/index.php'],
+    'Pending Certificates' => ['fa-file-lines', "SELECT COUNT(*) FROM certificate_requests WHERE status='Pending'", 'certificates.view', 'modules/certificates/index.php?status=Pending'],
+    'Pending Assistance'   => ['fa-hand-holding-heart', "SELECT COUNT(*) FROM assistance_records WHERE status='Pending'", 'assistance.view', 'modules/assistance/index.php?status=Pending'],
+    'Open Blotter Cases'   => ['fa-scale-balanced', "SELECT COUNT(*) FROM blotter_cases WHERE case_status='Open'", 'blotter.view', 'modules/blotter/index.php?status=Open'],
+    'Upcoming Events'      => ['fa-calendar-days', "SELECT COUNT(*) FROM events WHERE status='Upcoming' AND event_date >= CURDATE()", 'events.view', 'modules/events/index.php'],
 ];
+$cards = [];
+foreach ($cardDefs as $label => [$icon, $sql, $perm, $href]) {
+    if (userHasPermission($perm)) {
+        $cards[$label] = [$icon, (int)db()->query($sql)->fetchColumn(), url($href)];
+    }
+}
 
 $residentsByPurok = db()->query(
     "SELECT p.purok_name, COUNT(r.id) total FROM puroks p
@@ -206,14 +215,14 @@ require_once __DIR__ . '/includes/header.php';
   <?php endif; ?>
 
   <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-    <?php foreach ($cards as $label => [$icon, $val]): ?>
-      <div class="card p-5">
+    <?php foreach ($cards as $label => [$icon, $val, $href]): ?>
+      <a href="<?= e($href) ?>" class="card p-4 sm:p-5 block hover:shadow-card-hover transition-shadow focus:outline-none focus:ring-2 focus:ring-brand-500">
         <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center mb-3">
-          <i class="fa-solid <?= $icon ?>"></i>
+          <i class="fa-solid <?= e($icon) ?>"></i>
         </div>
         <p class="text-2xl font-bold text-gray-800"><?= number_format($val) ?></p>
         <p class="text-xs text-gray-500 mt-1"><?= e($label) ?></p>
-      </div>
+      </a>
     <?php endforeach; ?>
   </div>
 
@@ -347,6 +356,18 @@ require_once __DIR__ . '/includes/header.php';
 </div>
 
 <script>
+(function () {
+// Chart.js loads from a CDN; on an offline LAN it may be missing. Show a
+// short notice instead of throwing and leaving empty boxes.
+if (typeof Chart === 'undefined') {
+  document.querySelectorAll('canvas[id^="chart"]').forEach(function (c) {
+    var p = document.createElement('p');
+    p.className = 'text-sm text-gray-400';
+    p.textContent = 'Chart unavailable (charting library could not be loaded).';
+    c.replaceWith(p);
+  });
+  return;
+}
 const brand = '#16a34a', brandLight='#86efac', brandDark='#166534', gray='#94a3b8';
 
 new Chart(document.getElementById('chartPurok'), {
@@ -386,5 +407,6 @@ new Chart(document.getElementById('chartCert'), {
   },
   options: { responsive:true, plugins:{legend:{position:'bottom'}} }
 });
+})();
 </script>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

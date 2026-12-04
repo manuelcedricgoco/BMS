@@ -6,6 +6,56 @@ function e(?string $value): string
     return htmlspecialchars($value ?? '', ENT_QUOTES, 'UTF-8');
 }
 
+/**
+ * Encode data as JSON for use INSIDE an HTML attribute (e.g. onclick="fn(<?= jsonAttr($row) ?>)").
+ * Every character that is meaningful to HTML (&, <, >, ', ") is emitted as a
+ * \uXXXX escape, so the browser's attribute entity-decoding step can never turn
+ * stored data such as `&quot;` back into a real quote and break out of the JS
+ * string. Always use a double-quoted attribute with this helper.
+ */
+function jsonAttr($data): string
+{
+    return json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?: 'null';
+}
+
+/** LIKE "contains" parameter with the user's own % and _ escaped so they match literally. */
+function likeParam(string $q): string
+{
+    return '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
+}
+
+/** True if $value is a real calendar date in Y-m-d format. */
+function isValidDate(?string $value): bool
+{
+    if ($value === null || $value === '') return false;
+    $d = DateTime::createFromFormat('!Y-m-d', $value);
+    return $d !== false && $d->format('Y-m-d') === $value;
+}
+
+/** True if $value is a time in H:i or H:i:s format. */
+function isValidTime(?string $value): bool
+{
+    return $value !== null && (bool)preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $value);
+}
+
+/** Philippine-style phone number check: digits, spaces, +, -, (), 7-20 chars. */
+function isValidPhone(?string $value): bool
+{
+    return $value !== null && (bool)preg_match('/^[0-9+()\-\s]{7,20}$/', $value);
+}
+
+/**
+ * Neutralise spreadsheet formula injection in exported cells: a value that
+ * begins with =, +, -, @, tab or CR is prefixed with an apostrophe so Excel /
+ * LibreOffice / Sheets treat it as text instead of executing it. Pure numbers
+ * (including negatives) are left untouched.
+ */
+function spreadsheetSafe($value)
+{
+    if (!is_string($value) || $value === '' || is_numeric($value)) return $value;
+    return in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'" . $value : $value;
+}
+
 function redirect(string $path): void
 {
     header('Location: ' . $path);
@@ -24,6 +74,29 @@ function appBaseUrl(): string
     if ($base === null) {
         $scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
         $appRoot = str_replace('\\', '/', dirname(__DIR__)); // filesystem path to app root
+
+        // Preferred: strip the script's path *relative to the app root* off the
+        // end of SCRIPT_NAME. Works when the URL folder differs from the disk
+        // folder (Apache Alias, renamed vhost, or "localhost/bms" vs a "BMS"
+        // folder on case-insensitive Windows/XAMPP).
+        $scriptFile = $_SERVER['SCRIPT_FILENAME'] ?? '';
+        $realFile = $scriptFile !== '' ? realpath($scriptFile) : false;
+        $realRoot = realpath($appRoot);
+        if ($realFile !== false && $realRoot !== false) {
+            $realFile = str_replace('\\', '/', $realFile);
+            $realRoot = rtrim(str_replace('\\', '/', $realRoot), '/');
+            if (strncasecmp($realFile, $realRoot . '/', strlen($realRoot) + 1) === 0) {
+                $relative = substr($realFile, strlen($realRoot)); // e.g. /citizen/register.php
+                $len = strlen($relative);
+                if ($len > 0 && strlen($scriptName) >= $len
+                    && strcasecmp(substr($scriptName, -$len), $relative) === 0) {
+                    $base = rtrim(substr($scriptName, 0, -$len), '/');
+                    return $base;
+                }
+            }
+        }
+
+        // Fallback: locate the app folder's name inside the URL path.
         $appRootName = basename($appRoot);
         $pos = strpos($scriptName, '/' . $appRootName . '/');
         $base = $pos !== false ? substr($scriptName, 0, $pos + strlen($appRootName) + 1) : '';
@@ -156,7 +229,46 @@ function paginate(int $totalRows, int $page, int $perPage = 15): array
     $totalPages = max(1, (int)ceil($totalRows / $perPage));
     $page = max(1, min($page, $totalPages));
     $offset = ($page - 1) * $perPage;
-    return compact('totalPages', 'page', 'offset', 'perPage');
+    return compact('totalPages', 'page', 'offset', 'perPage', 'totalRows');
+}
+
+/**
+ * Render compact pagination controls (Prev, a window of page numbers with
+ * ellipses, Next) that stay usable on narrow screens instead of printing one
+ * link per page. $query holds the current filters to preserve on each link.
+ */
+function paginationLinks(array $p, array $query = []): string
+{
+    if ($p['totalPages'] <= 1) return '';
+    $current = $p['page'];
+    $last = $p['totalPages'];
+    $link = function (int $page, string $label, bool $active = false, bool $disabled = false, string $aria = '') use ($query): string {
+        $base = 'inline-flex items-center justify-center min-w-[2.25rem] h-9 px-2.5 rounded-lg text-sm border transition-colors';
+        if ($disabled) {
+            return '<span class="' . $base . ' bg-white border-gray-100 text-gray-300" aria-disabled="true">' . $label . '</span>';
+        }
+        $href = '?' . http_build_query(array_filter($query, fn($v) => $v !== '' && $v !== null && $v !== 0) + ['page' => $page]);
+        $cls = $active ? 'bg-brand-600 border-brand-600 text-white font-semibold' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50';
+        return '<a href="' . e($href) . '" class="' . $base . ' ' . $cls . '"' . ($active ? ' aria-current="page"' : '') . ($aria ? ' aria-label="' . e($aria) . '"' : '') . '>' . $label . '</a>';
+    };
+    $pages = array_unique(array_filter([1, $current - 1, $current, $current + 1, $last], fn($n) => $n >= 1 && $n <= $last));
+    sort($pages);
+    $html = '<nav class="flex flex-wrap items-center justify-center gap-1" aria-label="Pagination">';
+    $html .= $link(max(1, $current - 1), '<i class="fa-solid fa-chevron-left text-xs"></i>', false, $current === 1, 'Previous page');
+    $prev = 0;
+    foreach ($pages as $n) {
+        if ($prev && $n > $prev + 1) $html .= '<span class="px-1 text-gray-400">&hellip;</span>';
+        $html .= $link($n, (string)$n, $n === $current);
+        $prev = $n;
+    }
+    $html .= $link(min($last, $current + 1), '<i class="fa-solid fa-chevron-right text-xs"></i>', false, $current === $last, 'Next page');
+    $html .= '</nav>';
+    $from = $p['offset'] + 1;
+    $to = min($p['offset'] + $p['perPage'], $p['totalRows'] ?? ($p['offset'] + $p['perPage']));
+    if (isset($p['totalRows'])) {
+        $html .= '<p class="text-center text-xs text-gray-400 mt-2">Showing ' . number_format($from) . '–' . number_format($to) . ' of ' . number_format($p['totalRows']) . '</p>';
+    }
+    return $html;
 }
 
 /**

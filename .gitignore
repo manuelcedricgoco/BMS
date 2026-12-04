@@ -1,5 +1,7 @@
 .env
 /assets/uploads/*
 !/assets/uploads/.gitkeep
+!/assets/uploads/.htaccess
+/storage/uploads/
 /storage/logs/*
 !/storage/logs/.gitkeep

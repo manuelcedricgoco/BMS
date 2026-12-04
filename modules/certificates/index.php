@@ -5,6 +5,9 @@ requirePermission('certificates.view');
 $pageTitle = 'Certificate Requests';
 
 $flow = ['Pending','Under Review','Approved','Ready for Pickup','Released'];
+$allStatuses = array_merge($flow, ['Rejected', 'Cancelled']);
+// A certificate document may only be printed/issued once the request has been approved.
+const CERT_PRINTABLE_STATUSES = ['Approved', 'Ready for Pickup', 'Released'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfVerify();
@@ -14,14 +17,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $residentId = inputInt('resident_id');
         $typeId = inputInt('certificate_type_id');
         $purpose = inputStr('purpose');
+        $residentOk = db()->prepare("SELECT 1 FROM residents WHERE id=? AND resident_status='Active'");
+        $residentOk->execute([$residentId ?: 0]);
         if (!$residentId || !$typeId || $purpose === '') {
             flash('error', 'Resident, certificate type, and purpose are required.');
+        } elseif (mb_strlen($purpose) > 255) {
+            flash('error', 'Purpose must be 255 characters or fewer.');
+        } elseif (!$residentOk->fetchColumn()) {
+            flash('error', 'Certificates can only be requested for an active resident.');
         } else {
-            $fee = db()->prepare("SELECT fee FROM certificate_types WHERE id=?");
+            $fee = db()->prepare("SELECT fee FROM certificate_types WHERE id=? AND status='Active'");
             $fee->execute([$typeId]);
             $feeRow = $fee->fetch();
             if (!$feeRow) {
-                flash('error', 'Selected certificate type no longer exists.');
+                flash('error', 'Selected certificate type is not available.');
             } else {
                 $amount = (float)$feeRow['fee'];
                 $num = generateUniqueCode('certificate_requests', 'request_number', 'CR', 5);
@@ -100,18 +109,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash('success', 'Request status updated to ' . $next . '.');
         }
     }
-    redirect('index.php');
+    redirect('index.php?' . http_build_query(array_filter(['q' => inputStr('q'), 'status' => inputStr('status_filter'), 'page' => inputInt('page')])));
 }
 
-$requests = db()->query(
-    "SELECT cr.*, CONCAT(r.first_name,' ',r.last_name) resident_name, ct.certificate_name
-     FROM certificate_requests cr
+// ---- List: search, status filter and pagination (previously a fixed, unfiltered LIMIT 100) ----
+$q = inputStr('q');
+$statusFilter = inputStr('status');
+if (!in_array($statusFilter, $allStatuses, true)) $statusFilter = '';
+$page = max(1, inputInt('page', 1));
+$conds = ['1=1'];
+$params = [];
+if ($q !== '') {
+    $conds[] = "(cr.request_number LIKE ? OR CONCAT(r.first_name,' ',r.last_name) LIKE ? OR ct.certificate_name LIKE ?)";
+    array_push($params, likeParam($q), likeParam($q), likeParam($q));
+}
+if ($statusFilter !== '') { $conds[] = 'cr.status = ?'; $params[] = $statusFilter; }
+$where = 'WHERE ' . implode(' AND ', $conds);
+$from = "FROM certificate_requests cr
      JOIN residents r ON r.id = cr.resident_id
-     JOIN certificate_types ct ON ct.id = cr.certificate_type_id
-     ORDER BY cr.requested_at DESC LIMIT 100"
-)->fetchAll();
+     JOIN certificate_types ct ON ct.id = cr.certificate_type_id";
+$countStmt = db()->prepare("SELECT COUNT(*) $from $where");
+$countStmt->execute($params);
+$p = paginate((int)$countStmt->fetchColumn(), $page, 20);
+$stmt = db()->prepare(
+    "SELECT cr.*, CONCAT(r.first_name,' ',r.last_name) resident_name, ct.certificate_name
+     $from $where
+     ORDER BY FIELD(cr.status,'Pending','Under Review','Approved','Ready for Pickup') = 0, cr.requested_at DESC
+     LIMIT {$p['perPage']} OFFSET {$p['offset']}"
+);
+$stmt->execute($params);
+$requests = $stmt->fetchAll();
+$statusCounts = db()->query("SELECT status, COUNT(*) c FROM certificate_requests GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
 $residents = db()->query("SELECT id, first_name, last_name FROM residents WHERE resident_status='Active' ORDER BY last_name")->fetchAll();
-$types = db()->query("SELECT id, certificate_name, fee FROM certificate_types WHERE status='Active'")->fetchAll();
+$types = db()->query("SELECT id, certificate_name, fee FROM certificate_types WHERE status='Active' ORDER BY certificate_name")->fetchAll();
 
 require_once __DIR__ . '/../../includes/header.php';
 ?>
@@ -123,9 +153,32 @@ require_once __DIR__ . '/../../includes/header.php';
     <?php endif; ?>
   </div>
 
+  <div class="flex flex-wrap gap-2 text-xs">
+    <?php foreach (['Pending','Under Review','Approved','Ready for Pickup'] as $st): ?>
+      <a href="?status=<?= urlencode($st) ?>" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border <?= $statusFilter === $st ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50' ?>">
+        <?= e($st) ?> <span class="font-semibold"><?= (int)($statusCounts[$st] ?? 0) ?></span>
+      </a>
+    <?php endforeach; ?>
+  </div>
+
+  <div class="card p-4">
+    <form method="GET" class="flex flex-col sm:flex-row flex-wrap gap-2">
+      <input type="text" name="q" value="<?= e($q) ?>" placeholder="Search request #, resident or type..."
+             class="border rounded-lg px-3 py-2 text-sm flex-1 min-w-0 sm:min-w-[200px] focus:outline-none focus:ring-2 focus:ring-brand-500">
+      <select name="status" class="border rounded-lg px-3 py-2 text-sm">
+        <option value="">All Statuses</option>
+        <?php foreach ($allStatuses as $st): ?>
+          <option value="<?= e($st) ?>" <?= $statusFilter === $st ? 'selected' : '' ?>><?= e($st) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <button class="btn btn-secondary justify-center"><i class="fa-solid fa-filter"></i> Filter</button>
+      <?php if ($q !== '' || $statusFilter !== ''): ?><a href="index.php" class="btn btn-ghost justify-center">Clear</a><?php endif; ?>
+    </form>
+  </div>
+
   <div class="card overflow-hidden">
     <?php if (!$requests): ?>
-      <div class="p-10 text-center text-gray-400"><i class="fa-regular fa-folder-open text-3xl mb-3"></i><p>No certificate requests yet.</p></div>
+      <div class="p-10 text-center text-gray-400"><i class="fa-regular fa-folder-open text-3xl mb-3"></i><p><?= ($q !== '' || $statusFilter !== '') ? 'No requests match your filters.' : 'No certificate requests yet.' ?></p></div>
     <?php else: ?>
     <div class="overflow-x-auto"><table class="responsive-table">
       <thead><tr><th>Request #</th><th>Resident</th><th>Type</th><th>Source</th><th>Fee</th><th>Status</th><th>Actions</th></tr></thead>
@@ -145,7 +198,7 @@ require_once __DIR__ . '/../../includes/header.php';
               <span class="badge bg-gray-100 text-gray-500">Staff</span>
             <?php endif; ?>
             <?php if (!empty($r['attachment_path'])): ?>
-              <a href="<?= e(url($r['attachment_path'])) ?>" target="_blank" class="text-brand-600 hover:underline text-xs ml-1" title="View attached document"><i class="fa-solid fa-paperclip"></i></a>
+              <a href="<?= e(url('modules/certificates/attachment.php?id=' . (int)$r['id'])) ?>" target="_blank" rel="noopener" class="text-brand-600 hover:underline text-xs ml-1" title="View attached document"><i class="fa-solid fa-paperclip"></i></a>
             <?php endif; ?>
           </td>
           <td>&#8369;<?= number_format((float)$r['amount'], 2) ?></td>
@@ -155,8 +208,8 @@ require_once __DIR__ . '/../../includes/header.php';
               $neededPerm = in_array($next, ['Approved', 'Released'], true) ? 'certificates.approve' : 'certificates.process';
             ?>
             <div class="flex items-center gap-2">
-            <?php if (userHasPermission('certificates.process')): ?>
-              <a href="<?= e(url('modules/certificates/print.php?id=' . (int)$r['id'])) ?>" target="_blank" class="text-brand-600 hover:text-brand-800" title="View / Print Certificate"><i class="fa-solid fa-print"></i></a>
+            <?php if (userHasPermission('certificates.process') && in_array($r['status'], CERT_PRINTABLE_STATUSES, true)): ?>
+              <a href="<?= e(url('modules/certificates/print.php?id=' . (int)$r['id'])) ?>" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-800" title="View / Print Certificate" aria-label="Print certificate"><i class="fa-solid fa-print"></i></a>
             <?php endif; ?>
             <?php if ($next && userHasPermission($neededPerm)): ?>
               <form method="POST" class="inline-flex items-center gap-2">
@@ -179,6 +232,7 @@ require_once __DIR__ . '/../../includes/header.php';
     </table></div>
     <?php endif; ?>
   </div>
+  <?= paginationLinks($p, ['q' => $q, 'status' => $statusFilter]) ?>
 </div>
 
 <div id="crModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">
@@ -198,7 +252,7 @@ require_once __DIR__ . '/../../includes/header.php';
           <?php foreach ($types as $t): ?><option value="<?= (int)$t['id'] ?>"><?= e($t['certificate_name']) ?> (&#8369;<?= number_format((float)$t['fee'],2) ?>)</option><?php endforeach; ?>
         </select>
       </div>
-      <div><label class="block text-xs font-medium text-gray-500 mb-1">Purpose *</label><textarea required name="purpose" rows="2" class="w-full border rounded-lg px-3 py-2 text-sm"></textarea></div>
+      <div><label class="block text-xs font-medium text-gray-500 mb-1">Purpose *</label><textarea required name="purpose" rows="2" maxlength="255" class="w-full border rounded-lg px-3 py-2 text-sm"></textarea></div>
       <div class="flex justify-end gap-2 pt-2">
         <button type="button" onclick="closeModal()" class="btn btn-secondary">Cancel</button>
         <button type="submit" class="btn btn-primary">Submit Request</button>

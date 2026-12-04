@@ -19,15 +19,13 @@ if (!PUBLIC_REGISTRATION_ENABLED) {
 $errors = [];
 $old = ['full_name' => '', 'username' => '', 'email' => ''];
 
-// Simple per-IP rate limiting to discourage automated mass sign-up abuse,
-// reusing the same session-based counter approach as login attempts.
-$regKey = 'register|' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+// Per-IP rate limiting (server-side, see registrationThrottled()) discourages
+// automated mass sign-up abuse.
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfVerify();
 
-    $regData = $_SESSION['reg_attempts'][$regKey] ?? null;
-    if ($regData && $regData['count'] >= REGISTRATION_MAX_ATTEMPTS && (time() - $regData['last']) < REGISTRATION_LOCKOUT_SECONDS) {
+    if (registrationThrottled('Users', REGISTRATION_MAX_ATTEMPTS, REGISTRATION_LOCKOUT_SECONDS)) {
         $errors[] = 'Too many registration attempts from this location. Please try again later.';
     }
 
@@ -37,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password  = (string)($_POST['password'] ?? '');
     $confirm   = (string)($_POST['confirm_password'] ?? '');
 
-    if ($old['full_name'] === '') $errors[] = 'Full name is required.';
+    if ($old['full_name'] === '' || mb_strlen($old['full_name']) > 150) $errors[] = 'Full name is required (150 characters max).';
     if (!preg_match('/^[a-zA-Z0-9_.]{4,60}$/', $old['username'])) $errors[] = 'Username must be 4-60 characters (letters, numbers, dot, underscore).';
     if ($old['email'] !== '' && !filter_var($old['email'], FILTER_VALIDATE_EMAIL)) $errors[] = 'Please enter a valid email address.';
     if (strlen($password) < 8) $errors[] = 'Password must be at least 8 characters.';
@@ -72,7 +70,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $newUserId = (int)db()->lastInsertId();
                 auditLog('Users', 'Register', $newUserId);
                 notifyRole(2, 'Users', 'New account pending approval', $old['full_name'] . ' (' . $old['username'] . ') registered and is awaiting approval.', 'modules/users/index.php', 'fa-user-plus');
-                unset($_SESSION['reg_attempts'][$regKey]);
                 flash('success', 'Account created. An administrator must approve it before you can log in.');
                 redirect('login.php');
             } catch (PDOException $e) {
@@ -83,8 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($errors) {
-        $_SESSION['reg_attempts'][$regKey]['count'] = ($_SESSION['reg_attempts'][$regKey]['count'] ?? 0) + 1;
-        $_SESSION['reg_attempts'][$regKey]['last'] = time();
+        recordRegistrationFailure('Users');
     }
 }
 
@@ -103,7 +99,7 @@ $settings = systemSettings();
 <link rel="stylesheet" href="assets/css/tailwind.build.css">
 <link rel="stylesheet" href="assets/css/style.css">
 </head>
-<body class="min-h-screen relative flex items-center justify-center px-4 py-10 overflow-hidden bg-auth">
+<body class="min-h-screen relative flex items-center justify-center px-4 py-10 bg-auth">
 
   <!-- Blurred logo backdrop -->
   <div class="auth-bg-logo">

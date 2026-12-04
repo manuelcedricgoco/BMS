@@ -16,8 +16,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // etc.) or which resident/household they're linked to.
     $mobile = inputStr('mobile_number');
     $email = inputStr('email');
-    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    if ($email !== '' && (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 150)) {
         flash('error', 'Please enter a valid email address.');
+    } elseif ($mobile !== '' && !isValidPhone($mobile)) {
+        flash('error', 'Please enter a valid mobile number (digits, spaces, +, - only).');
     } else {
         db()->prepare("UPDATE residents SET mobile_number = ?, email = ? WHERE id = ?")
             ->execute([$mobile ?: null, $email ?: null, $residentId]);
@@ -79,7 +81,7 @@ require_once __DIR__ . '/includes/layout-header.php';
         <?= csrfField() ?>
         <div>
           <label class="block text-sm font-medium text-gray-600 mb-1">Mobile Number</label>
-          <input type="text" name="mobile_number" value="<?= e($resident['mobile_number'] ?? '') ?>"
+          <input type="tel" name="mobile_number" maxlength="20" placeholder="09XX XXX XXXX" value="<?= e($resident['mobile_number'] ?? '') ?>"
                  class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500">
         </div>
         <div>

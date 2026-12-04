@@ -36,7 +36,7 @@ $userCount = (int)db()->query("SELECT COUNT(*) c FROM users WHERE status='Active
 <link rel="stylesheet" href="assets/css/tailwind.build.css">
 <link rel="stylesheet" href="assets/css/style.css">
 </head>
-<body class="min-h-screen relative flex items-center justify-center px-4 py-10 overflow-hidden bg-auth">
+<body class="min-h-screen relative flex items-center justify-center px-4 py-10 bg-auth">
 
   <!-- Blurred logo backdrop -->
   <div class="auth-bg-logo">
@@ -67,23 +67,29 @@ $userCount = (int)db()->query("SELECT COUNT(*) c FROM users WHERE status='Active
     <h2 class="text-xl font-semibold text-gray-800 mb-1">Welcome Back!</h2>
     <p class="text-sm text-gray-400 mb-6">Sign in to access your portal.</p>
 
+    <?php // Messages queued by other pages (registration submitted, signed out after inactivity, account deactivated...) ?>
+    <?php foreach (getFlashes() as $f): ?>
+      <div role="status" class="mb-4 px-4 py-3 rounded-lg text-sm flex items-start gap-2 <?= $f['type'] === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200' ?>">
+        <i class="fa-solid <?= $f['type'] === 'success' ? 'fa-circle-check' : 'fa-circle-info' ?> mt-0.5"></i><span><?= e($f['message']) ?></span>
+      </div>
+    <?php endforeach; ?>
     <?php if ($error): ?>
-      <div class="mb-4 px-4 py-3 rounded-lg text-sm bg-red-50 text-red-700 border border-red-200"><?= e($error) ?></div>
+      <div role="alert" class="mb-4 px-4 py-3 rounded-lg text-sm bg-red-50 text-red-700 border border-red-200"><?= e($error) ?></div>
     <?php endif; ?>
 
     <form method="POST" id="loginForm" class="space-y-4">
       <?= csrfField() ?>
       <div>
-        <label class="block text-sm font-medium text-gray-600 mb-1">Username or Email</label>
-        <input type="text" name="username" required autofocus autocomplete="username"
+        <label for="username" class="block text-sm font-medium text-gray-600 mb-1">Username or Email</label>
+        <input type="text" name="username" id="username" required autofocus autocomplete="username" maxlength="150" value="<?= e(inputStr('username')) ?>"
                class="w-full border rounded-lg px-3 py-2.5 text-sm bg-white/80 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition">
       </div>
       <div>
-        <label class="block text-sm font-medium text-gray-600 mb-1">Password</label>
+        <label for="password" class="block text-sm font-medium text-gray-600 mb-1">Password</label>
         <div class="relative">
           <input type="password" name="password" id="password" required autocomplete="current-password"
                  class="w-full border rounded-lg px-3 py-2.5 text-sm pr-10 bg-white/80 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition">
-          <button type="button" onclick="togglePw()" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
+          <button type="button" onclick="togglePw()" aria-label="Show or hide password" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
             <i class="fa-regular fa-eye" id="pwIcon"></i>
           </button>
         </div>

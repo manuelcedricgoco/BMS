@@ -24,6 +24,8 @@ function isHttps(): bool
 }
 
 if (session_status() === PHP_SESSION_NONE) {
+    ini_set('session.use_strict_mode', '1');   // never adopt an attacker-supplied, uninitialised session id
+    ini_set('session.use_only_cookies', '1');
     session_set_cookie_params([
         'lifetime' => 0,
         'path' => '/',
@@ -34,8 +36,45 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_LOGIN_ATTEMPTS = 5;          // failed attempts per username before a temporary lockout
+const MAX_LOGIN_ATTEMPTS_PER_IP = 20;  // failed attempts from one IP (any username) before a lockout
 const LOGIN_LOCKOUT_SECONDS = 300;
+
+/** Idle timeout for authenticated sessions (seconds). Override with SESSION_IDLE_TIMEOUT in .env. */
+define('SESSION_IDLE_TIMEOUT', max(300, (int)env('SESSION_IDLE_TIMEOUT', '1800')));
+
+/**
+ * Destroy the current session completely and start a fresh, empty one so a
+ * flash message can still be shown on the next page (e.g. "signed out due
+ * to inactivity").
+ */
+function endSession(?string $flashMessage = null): void
+{
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $params = session_get_cookie_params();
+        setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+    }
+    session_destroy();
+    if ($flashMessage !== null) {
+        session_start();
+        session_regenerate_id(true);
+        $_SESSION['flash'][] = ['type' => 'error', 'message' => $flashMessage];
+    }
+}
+
+// Idle timeout: an authenticated session that has seen no activity for
+// SESSION_IDLE_TIMEOUT seconds is ended. Background polling (the header
+// notification badge) defines SKIP_ACTIVITY_TOUCH so it cannot keep an
+// abandoned session alive forever.
+if (!empty($_SESSION['user_id'])) {
+    $last = (int)($_SESSION['last_activity'] ?? time());
+    if (time() - $last > SESSION_IDLE_TIMEOUT) {
+        endSession('You were signed out after a period of inactivity. Please log in again.');
+    } elseif (!defined('SKIP_ACTIVITY_TOUCH')) {
+        $_SESSION['last_activity'] = time();
+    }
+}
 
 function isLoggedIn(): bool
 {
@@ -68,6 +107,50 @@ function requireAnyLogin(): void
     if (!isLoggedIn()) {
         redirect(url('login.php'));
     }
+    refreshSessionUser();
+}
+
+/**
+ * Re-load the logged-in account from the database on every authenticated
+ * request. Role, level and status were previously cached in the session at
+ * login time only, so an account that an administrator deactivated, deleted
+ * or demoted kept its old privileges until it logged out on its own. Now a
+ * status change or role change takes effect on the user's very next request.
+ */
+function refreshSessionUser(): void
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+
+    $stmt = db()->prepare(
+        "SELECT u.*, r.role_name, r.level FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ? LIMIT 1"
+    );
+    $stmt->execute([(int)$_SESSION['user_id']]);
+    $user = $stmt->fetch();
+
+    if (!$user || $user['status'] !== 'Active') {
+        endSession('Your session has ended because your account is no longer active. Please contact the administrator.');
+        redirect(url('login.php'));
+    }
+
+    $_SESSION['user'] = sessionUserFromRow($user);
+}
+
+/** The subset of a users row (joined with roles) kept in the session. */
+function sessionUserFromRow(array $user): array
+{
+    return [
+        'id' => (int)$user['id'],
+        'full_name' => $user['full_name'],
+        'username' => $user['username'],
+        'email' => $user['email'],
+        'role_id' => (int)$user['role_id'],
+        'role_name' => $user['role_name'],
+        'level' => (int)$user['level'],
+        'profile_image' => $user['profile_image'],
+        'resident_id' => isset($user['resident_id']) && $user['resident_id'] !== null ? (int)$user['resident_id'] : null,
+    ];
 }
 
 function requireLogin(): void
@@ -98,36 +181,44 @@ function requireGuest(): void
     }
 }
 
-/** Rate limiting for failed logins, keyed by username+IP in session */
-function loginAttemptsExceeded(string $key): bool
+/**
+ * Brute-force protection backed by the login_activity table (server-side),
+ * not by the PHP session: the old session-based counter was reset simply by
+ * discarding the session cookie, so it never actually limited an attacker.
+ *
+ * Locked when either:
+ *  - this username has MAX_LOGIN_ATTEMPTS failures in the lockout window
+ *    since its last successful login, or
+ *  - this IP has MAX_LOGIN_ATTEMPTS_PER_IP failures in the window
+ *    (stops password-spraying across many usernames).
+ */
+function loginLocked(string $username, string $ip): bool
 {
-    $data = $_SESSION['login_attempts'][$key] ?? null;
-    if (!$data) return false;
-    if ($data['count'] >= MAX_LOGIN_ATTEMPTS && (time() - $data['last']) < LOGIN_LOCKOUT_SECONDS) {
+    $stmt = db()->prepare(
+        "SELECT COUNT(*) FROM login_activity
+         WHERE attempted_username = ? AND login_status = 'Failed Login'
+           AND created_at >= (NOW() - INTERVAL ? SECOND)
+           AND id > COALESCE((SELECT MAX(s.id) FROM login_activity s
+                              WHERE s.attempted_username = ? AND s.login_status = 'Successful Login'), 0)"
+    );
+    $stmt->execute([$username, LOGIN_LOCKOUT_SECONDS, $username]);
+    if ((int)$stmt->fetchColumn() >= MAX_LOGIN_ATTEMPTS) {
         return true;
     }
-    if ((time() - $data['last']) >= LOGIN_LOCKOUT_SECONDS) {
-        unset($_SESSION['login_attempts'][$key]);
-    }
-    return false;
-}
-
-function recordLoginAttempt(string $key, bool $success): void
-{
-    if ($success) {
-        unset($_SESSION['login_attempts'][$key]);
-        return;
-    }
-    $_SESSION['login_attempts'][$key]['count'] = ($_SESSION['login_attempts'][$key]['count'] ?? 0) + 1;
-    $_SESSION['login_attempts'][$key]['last'] = time();
+    $stmt = db()->prepare(
+        "SELECT COUNT(*) FROM login_activity
+         WHERE ip_address = ? AND login_status = 'Failed Login' AND created_at >= (NOW() - INTERVAL ? SECOND)"
+    );
+    $stmt->execute([$ip, LOGIN_LOCKOUT_SECONDS]);
+    return (int)$stmt->fetchColumn() >= MAX_LOGIN_ATTEMPTS_PER_IP;
 }
 
 function attemptLogin(string $username, string $password): array
 {
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-    $key = strtolower($username) . '|' . $ip;
+    $username = mb_substr($username, 0, 60);
 
-    if (loginAttemptsExceeded($key)) {
+    if (loginLocked($username, $ip)) {
         return ['ok' => false, 'message' => 'Too many failed attempts. Please try again in a few minutes.'];
     }
 
@@ -139,45 +230,41 @@ function attemptLogin(string $username, string $password): array
     $stmt->execute([$username, $username]);
     $user = $stmt->fetch();
 
-    $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
+    $ua = mb_substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255);
     $browser = detectBrowser($ua);
     $device = (stripos($ua, 'Mobile') !== false) ? 'Mobile' : 'Desktop';
 
-    if (!$user || !password_verify($password, $user['password'])) {
-        recordLoginAttempt($key, false);
-        logLoginActivity(null, $username, 'Failed Login', $ip, $ua, $browser, $device);
+    // Always run one bcrypt verification, even for an unknown username, so
+    // response time doesn't reveal which usernames exist.
+    $hash = $user['password'] ?? '$2y$10$MiNv7vnFsMUv/XTZGsYG1.T09Viu9A8nBBtgYSi60krEag52RcKHe';
+    $passwordOk = password_verify($password, $hash);
+
+    if (!$user || !$passwordOk) {
+        logLoginActivity($user ? (int)$user['id'] : null, $username, 'Failed Login', $ip, $ua, $browser, $device);
         return ['ok' => false, 'message' => 'Invalid username or password.'];
     }
 
     if ($user['status'] === 'Pending') {
-        recordLoginAttempt($key, false);
         logLoginActivity((int)$user['id'], $username, 'Failed Login', $ip, $ua, $browser, $device);
         return ['ok' => false, 'message' => 'Your account is awaiting administrator approval.'];
     }
 
     if ($user['status'] !== 'Active') {
-        recordLoginAttempt($key, false);
         logLoginActivity((int)$user['id'], $username, 'Failed Login', $ip, $ua, $browser, $device);
         return ['ok' => false, 'message' => 'Your account is inactive. Please contact the administrator.'];
     }
 
-    recordLoginAttempt($key, true);
+    // Transparently upgrade old hashes (e.g. the seeded $2b$ hash) to the current default.
+    if (password_needs_rehash($user['password'], PASSWORD_DEFAULT)) {
+        db()->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_DEFAULT), $user['id']]);
+    }
 
     // Prevent session fixation
     session_regenerate_id(true);
 
     $_SESSION['user_id'] = (int)$user['id'];
-    $_SESSION['user'] = [
-        'id' => (int)$user['id'],
-        'full_name' => $user['full_name'],
-        'username' => $user['username'],
-        'email' => $user['email'],
-        'role_id' => (int)$user['role_id'],
-        'role_name' => $user['role_name'],
-        'level' => (int)$user['level'],
-        'profile_image' => $user['profile_image'],
-        'resident_id' => isset($user['resident_id']) && $user['resident_id'] !== null ? (int)$user['resident_id'] : null,
-    ];
+    $_SESSION['user'] = sessionUserFromRow($user);
+    $_SESSION['last_activity'] = time();
 
     db()->prepare("UPDATE users SET last_login = NOW() WHERE id = ?")->execute([$user['id']]);
     logLoginActivity((int)$user['id'], $username, 'Successful Login', $ip, $ua, $browser, $device);
@@ -191,6 +278,30 @@ function attemptLogin(string $username, string $password): array
     return ['ok' => true];
 }
 
+/**
+ * Server-side throttle for the public registration forms (staff sign-up and
+ * Citizen Portal sign-up). The old counter lived in the PHP session, so a
+ * client that simply dropped its cookie had unlimited attempts — which for the
+ * citizen form meant unlimited guesses at resident-code / last-name / birth-date
+ * combinations. Failed attempts are now recorded in audit_logs (with the IP)
+ * and counted from there.
+ */
+function registrationThrottled(string $scope, int $maxAttempts = 5, int $windowSeconds = 900): bool
+{
+    $stmt = db()->prepare(
+        "SELECT COUNT(*) FROM audit_logs
+         WHERE module = ? AND action = 'FailedRegistration' AND ip_address = ?
+           AND created_at >= (NOW() - INTERVAL ? SECOND)"
+    );
+    $stmt->execute([$scope, $_SERVER['REMOTE_ADDR'] ?? 'unknown', $windowSeconds]);
+    return (int)$stmt->fetchColumn() >= $maxAttempts;
+}
+
+function recordRegistrationFailure(string $scope): void
+{
+    auditLog($scope, 'FailedRegistration');
+}
+
 function logoutUser(): void
 {
     if (isLoggedIn()) {
@@ -198,12 +309,7 @@ function logoutUser(): void
             ->execute([$_SESSION['user_id']]);
         auditLog('Auth', 'Logout', (int)$_SESSION['user_id']);
     }
-    $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
-    }
-    session_destroy();
+    endSession();
 }
 
 function logLoginActivity(?int $userId, string $attemptedUsername, string $status, string $ip, string $ua, string $browser, string $device): void

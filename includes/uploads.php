@@ -44,10 +44,14 @@ const UPLOAD_ATTACHMENT_TYPES = [
  * @param array $allowedTypes Map of allowed extension => list of acceptable MIME types.
  * @param string $subdir Subdirectory under assets/uploads/ to store into (created if missing).
  * @param int $maxBytes Maximum accepted size in bytes.
+ * @param bool $private Store under storage/uploads (outside the public web root,
+ *                      denied by storage/.htaccess) instead of assets/uploads. Use
+ *                      for personal documents that must only be served through a
+ *                      permission-checked endpoint.
  * @return string The path stored in the DB, relative to the app root (e.g. "assets/uploads/profiles/ab12cd34.jpg").
  * @throws UploadRejected with a user-safe message if the file fails validation.
  */
-function secureUpload(array $file, array $allowedTypes, string $subdir, int $maxBytes = 5 * 1024 * 1024): string
+function secureUpload(array $file, array $allowedTypes, string $subdir, int $maxBytes = 5 * 1024 * 1024, bool $private = false): string
 {
     if (!isset($file['error']) || is_array($file['error'])) {
         throw new UploadRejected('Invalid upload.');
@@ -88,7 +92,9 @@ function secureUpload(array $file, array $allowedTypes, string $subdir, int $max
         throw new UploadRejected('The file content does not match its extension.');
     }
 
-    $destDir = __DIR__ . '/../assets/uploads/' . trim($subdir, '/');
+    $subdir = trim(preg_replace('/[^a-z0-9_\/-]/i', '', $subdir), '/');
+    $baseRel = $private ? 'storage/uploads/' : 'assets/uploads/';
+    $destDir = __DIR__ . '/../' . $baseRel . $subdir;
     if (!is_dir($destDir) && !@mkdir($destDir, 0755, true) && !is_dir($destDir)) {
         throw new UploadRejected('Could not save the file. Please try again.');
     }
@@ -101,16 +107,33 @@ function secureUpload(array $file, array $allowedTypes, string $subdir, int $max
     }
     @chmod($destPath, 0644);
 
-    return 'assets/uploads/' . trim($subdir, '/') . '/' . $storedName;
+    return $baseRel . $subdir . '/' . $storedName;
 }
 
-/** Delete a previously stored upload given the relative path saved in the DB. Safe no-op if missing or outside uploads/. */
+/**
+ * Resolve a stored upload path (as saved in the DB) to an absolute file path,
+ * but only if it really lives inside one of the two upload roots. Returns
+ * null for anything else (missing file, "../" tricks, arbitrary paths).
+ */
+function resolveUploadPath(?string $relativePath): ?string
+{
+    if (!$relativePath) return null;
+    $full = realpath(__DIR__ . '/../' . $relativePath);
+    if ($full === false || !is_file($full)) return null;
+    foreach (['assets/uploads', 'storage/uploads'] as $root) {
+        $base = realpath(__DIR__ . '/../' . $root);
+        if ($base && str_starts_with($full, $base . DIRECTORY_SEPARATOR)) {
+            return $full;
+        }
+    }
+    return null;
+}
+
+/** Delete a previously stored upload given the relative path saved in the DB. Safe no-op if missing or outside the upload roots. */
 function deleteUpload(?string $relativePath): void
 {
-    if (!$relativePath) return;
-    $base = realpath(__DIR__ . '/../assets/uploads');
-    $full = realpath(__DIR__ . '/../' . $relativePath);
-    if ($base && $full && str_starts_with($full, $base)) {
+    $full = resolveUploadPath($relativePath);
+    if ($full) {
         @unlink($full);
     }
 }

@@ -21,6 +21,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $desc = inputStr('description') ?: null;
         if ($type === '' || $date === '') {
             flash('error', 'Disaster type and date are required.');
+        } elseif (!isValidDate($date) || $date > date('Y-m-d')) {
+            flash('error', 'Please enter a valid disaster date (not in the future).');
+        } elseif ($families < 0 || $residentsCount < 0) {
+            flash('error', 'Affected families and residents cannot be negative.');
         } else {
             $num = generateUniqueCode('disaster_records', 'disaster_number', 'DIS', 4);
             db()->prepare("INSERT INTO disaster_records (disaster_number, disaster_type, affected_area, affected_families, affected_residents, disaster_date, description) VALUES (?,?,?,?,?,?,?)")
@@ -63,6 +67,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $cap = inputInt('maximum_capacity', 0);
         if ($name === '') {
             flash('error', 'Center name is required.');
+        } elseif ($cap < 0) {
+            flash('error', 'Maximum capacity cannot be negative.');
+        } elseif ($facilityId && !recordExists('facilities', $facilityId)) {
+            flash('error', 'The selected facility no longer exists.');
         } else {
             db()->prepare("INSERT INTO evacuation_centers (facility_id, center_name, location, maximum_capacity) VALUES (?,?,?,?)")
                 ->execute([$facilityId ?: null, $name, $location, $cap]);
@@ -82,8 +90,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'delete_center') {
         requirePermission('disasters.delete');
         $id = inputInt('id');
+        $activeHere = db()->prepare("SELECT COUNT(*) FROM evacuation_records WHERE evacuation_center_id=? AND status='Active'");
+        $activeHere->execute([$id]);
         if (!recordExists('evacuation_centers', $id)) {
             flash('error', 'That evacuation center no longer exists.');
+        } elseif ((int)$activeHere->fetchColumn() > 0) {
+            flash('error', 'This center still has households checked in. Check them out before removing the center.');
         } else {
             db()->beginTransaction();
             try {
@@ -106,20 +118,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $count = inputInt('family_members_count', 1);
         if (!$centerId || !$householdId) {
             flash('error', 'Evacuation center and household are required.');
-        } elseif (!recordExists('evacuation_centers', $centerId) || !recordExists('households', $householdId)) {
-            flash('error', 'The selected evacuation center or household no longer exists.');
+        } elseif ($count === null || $count < 1 || $count > 100) {
+            // A zero/negative head-count used to be accepted and would *reduce*
+            // the center's occupant count on check-in.
+            flash('error', 'Family members count must be between 1 and 100.');
+        } elseif (!recordExists('households', $householdId)) {
+            flash('error', 'The selected household no longer exists.');
+        } elseif ($disasterId && !recordExists('disaster_records', $disasterId)) {
+            flash('error', 'The selected disaster record no longer exists.');
         } else {
             db()->beginTransaction();
             try {
-                db()->prepare("INSERT INTO evacuation_records (evacuation_center_id, household_id, disaster_id, family_members_count) VALUES (?,?,?,?)")
-                    ->execute([$centerId, $householdId, $disasterId ?: null, $count]);
-                $newId = (int)db()->lastInsertId();
-                db()->prepare("UPDATE evacuation_centers SET current_occupants = current_occupants + ? WHERE id=?")->execute([$count, $centerId]);
-                db()->commit();
-                auditLog('Disasters', 'CreateEvacRecord', $newId);
-                flash('success', 'Household checked in to evacuation center.');
+                // Lock the center row so two simultaneous check-ins cannot both
+                // pass the capacity check and overfill it.
+                $c = db()->prepare("SELECT id, center_name, status, maximum_capacity, current_occupants FROM evacuation_centers WHERE id=? FOR UPDATE");
+                $c->execute([$centerId]);
+                $center = $c->fetch();
+                $dup = db()->prepare("SELECT ec.center_name FROM evacuation_records er JOIN evacuation_centers ec ON ec.id = er.evacuation_center_id
+                                      WHERE er.household_id=? AND er.status='Active' LIMIT 1");
+                $dup->execute([$householdId]);
+                $alreadyIn = $dup->fetchColumn();
+
+                if (!$center) {
+                    db()->rollBack();
+                    flash('error', 'The selected evacuation center no longer exists.');
+                } elseif ($center['status'] === 'Closed') {
+                    db()->rollBack();
+                    flash('error', $center['center_name'] . ' is closed and cannot accept evacuees.');
+                } elseif ($alreadyIn !== false) {
+                    db()->rollBack();
+                    flash('error', 'This household is already checked in at ' . $alreadyIn . '. Check it out first.');
+                } elseif ((int)$center['maximum_capacity'] > 0 && (int)$center['current_occupants'] + $count > (int)$center['maximum_capacity']) {
+                    db()->rollBack();
+                    $left = max(0, (int)$center['maximum_capacity'] - (int)$center['current_occupants']);
+                    flash('error', $center['center_name'] . ' only has room for ' . $left . ' more person(s). Choose another center.');
+                } else {
+                    db()->prepare("INSERT INTO evacuation_records (evacuation_center_id, household_id, disaster_id, family_members_count) VALUES (?,?,?,?)")
+                        ->execute([$centerId, $householdId, $disasterId ?: null, $count]);
+                    $newId = (int)db()->lastInsertId();
+                    $newOcc = (int)$center['current_occupants'] + $count;
+                    $full = (int)$center['maximum_capacity'] > 0 && $newOcc >= (int)$center['maximum_capacity'];
+                    db()->prepare("UPDATE evacuation_centers SET current_occupants = ?, status = ? WHERE id=?")
+                        ->execute([$newOcc, $full ? 'Full' : $center['status'], $centerId]);
+                    db()->commit();
+                    auditLog('Disasters', 'CreateEvacRecord', $newId);
+                    flash('success', 'Household checked in to ' . $center['center_name'] . ($full ? ' (the center is now full).' : '.'));
+                }
             } catch (PDOException $e) {
-                db()->rollBack();
+                if (db()->inTransaction()) db()->rollBack();
                 flash('error', 'Could not check in the household due to a system error. Please try again.');
             }
         }
@@ -132,8 +178,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($rec['status'] === 'Active') {
             db()->beginTransaction();
             try {
-                db()->prepare("UPDATE evacuation_records SET status='Left', date_left=NOW() WHERE id=?")->execute([$id]);
-                db()->prepare("UPDATE evacuation_centers SET current_occupants = GREATEST(0, current_occupants - ?) WHERE id=?")->execute([$rec['family_members_count'], $rec['evacuation_center_id']]);
+                db()->prepare("UPDATE evacuation_records SET status='Left', date_left=NOW() WHERE id=? AND status='Active'")->execute([$id]);
+                // Free the space; a center that was automatically marked Full
+                // re-opens once it has room again.
+                db()->prepare("UPDATE evacuation_centers
+                               SET current_occupants = GREATEST(0, current_occupants - ?),
+                                   status = IF(status = 'Full' AND (maximum_capacity = 0 OR GREATEST(0, current_occupants - ?) < maximum_capacity), 'Open', status)
+                               WHERE id=?")
+                    ->execute([$rec['family_members_count'], $rec['family_members_count'], $rec['evacuation_center_id']]);
                 db()->commit();
                 auditLog('Disasters', 'CheckOut', $id);
                 flash('success', 'Household checked out.');
@@ -298,8 +350,11 @@ $tabs = ['disasters' => 'Disaster Records', 'centers' => 'Evacuation Centers', '
        LEFT JOIN disaster_records dr ON dr.id = er.disaster_id
        ORDER BY er.date_entered DESC LIMIT 100"
     )->fetchAll();
-    $centersList = db()->query("SELECT id, center_name FROM evacuation_centers WHERE status != 'Closed' ORDER BY center_name")->fetchAll();
-    $householdsList = db()->query("SELECT id, household_number FROM households WHERE status='Active' ORDER BY household_number")->fetchAll();
+    $centersList = db()->query("SELECT id, center_name, maximum_capacity, current_occupants FROM evacuation_centers WHERE status = 'Open' ORDER BY center_name")->fetchAll();
+    // Households already checked in somewhere are left out of the picker.
+    $householdsList = db()->query("SELECT h.id, h.household_number FROM households h
+        WHERE h.status='Active' AND NOT EXISTS (SELECT 1 FROM evacuation_records er WHERE er.household_id = h.id AND er.status='Active')
+        ORDER BY h.household_number")->fetchAll();
     $disastersList = db()->query("SELECT id, disaster_number, disaster_type FROM disaster_records WHERE status='Ongoing' ORDER BY disaster_date DESC")->fetchAll();
   ?>
     <div class="flex justify-end">
@@ -343,7 +398,7 @@ $tabs = ['disasters' => 'Disaster Records', 'centers' => 'Evacuation Centers', '
           <div><label class="block text-xs font-medium text-gray-500 mb-1">Evacuation Center *</label>
             <select required name="evacuation_center_id" class="w-full border rounded-lg px-3 py-2 text-sm">
               <option value="">Select center</option>
-              <?php foreach ($centersList as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e($c['center_name']) ?></option><?php endforeach; ?>
+              <?php foreach ($centersList as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e($c['center_name']) ?><?= (int)$c['maximum_capacity'] > 0 ? ' — ' . max(0, (int)$c['maximum_capacity'] - (int)$c['current_occupants']) . ' slot(s) left' : '' ?></option><?php endforeach; ?>
             </select>
           </div>
           <div><label class="block text-xs font-medium text-gray-500 mb-1">Household *</label>

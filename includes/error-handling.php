@@ -71,7 +71,7 @@ a{color:#16a34a;text-decoration:none;font-weight:600}</style></head>
   <h1>Something went wrong</h1>
   <p>An unexpected error occurred. Please try again, and contact the barangay office if the problem continues.</p>
   <p>Reference: <code><?= htmlspecialchars($refId) ?></code></p>
-  <p><a href="/">Return home</a></p>
+  <p><a href="<?= htmlspecialchars(function_exists('url') ? url('index.php') : '/') ?>">Return home</a></p>
 </div></body></html>
     <?php
 }
@@ -101,6 +101,31 @@ set_error_handler(function (int $severity, string $message, string $file, int $l
 set_exception_handler(function (Throwable $e): void {
     $refId = bin2hex(random_bytes(4));
     logAppError($e, $refId);
+
+    // Safety net for form submissions: a database error while saving (most
+    // often a UNIQUE/foreign-key constraint such as a duplicate permit number
+    // or an email already in use) used to replace the whole page with the
+    // generic 500 screen and lose the user's place. For an ordinary
+    // (non-AJAX) POST from a logged-in session, send the user back to the
+    // page they were on with a readable message instead. The full error is
+    // still logged above with its reference id.
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+        && !(defined('IS_AJAX_REQUEST') && IS_AJAX_REQUEST)
+        && session_status() === PHP_SESSION_ACTIVE
+        && !headers_sent()
+        && function_exists('flash')) {
+        $isConstraint = $e instanceof PDOException && (string)$e->getCode() === '23000';
+        flash('error', $isConstraint
+            ? 'The change could not be saved because it conflicts with an existing record (for example a duplicate number or email) or refers to a record that no longer exists. (Ref: ' . $refId . ')'
+            : 'Something went wrong while saving your changes. Please try again. (Ref: ' . $refId . ')');
+        if (ob_get_level() > 0) {
+            ob_clean();
+        }
+        $target = strtok((string)($_SERVER['REQUEST_URI'] ?? ''), '#');
+        header('Location: ' . ($target !== '' && $target[0] === '/' && !str_starts_with($target, '//') ? $target : '/'), true, 303);
+        return;
+    }
+
     if (ob_get_level() > 0) {
         ob_clean(); // never leak partial output + a stack trace mixed together
     }

@@ -1,0 +1,21 @@
+# Barangay Management System — web server hardening (Apache / XAMPP)
+
+# No directory listings anywhere in the app.
+Options -Indexes
+
+# Never serve dotfiles (.env with database credentials, .git, .htaccess),
+# SQL dumps, logs, docs or build/config files directly over HTTP.
+<FilesMatch "(^\.|\.(sql|log|md|ini|sh|lock|bak|dist)$|^(tailwind\.config\.js|input\.css|composer\.json|package\.json|package-lock\.json)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Block the .git directory if the app was deployed with git clone.
+<IfModule mod_alias.c>
+    RedirectMatch 404 /\.git(/|$)
+</IfModule>

@@ -9,6 +9,16 @@ if (!$id) redirect('index.php');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfVerify();
     $action = inputStr('action');
+    // Every action below targets this case: make sure it exists first
+    // (previously a stale/forged id produced a database error page).
+    $caseStmt = db()->prepare("SELECT id, case_status FROM blotter_cases WHERE id=?");
+    $caseStmt->execute([$id]);
+    $caseRow = $caseStmt->fetch();
+    if (!$caseRow) {
+        flash('error', 'Blotter case not found.');
+        redirect('index.php');
+    }
+    $caseClosed = in_array($caseRow['case_status'], ['Settled', 'Referred', 'Closed'], true);
     if ($action === 'add_hearing') {
         requirePermission('blotter.edit');
         $date = inputStr('hearing_date');
@@ -16,8 +26,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $location = inputStr('location') ?: null;
         $mediator = inputStr('mediator') ?: null;
         $notes = inputStr('notes') ?: null;
-        if ($date === '') {
-            flash('error', 'Hearing date is required.');
+        if ($date === '' || !isValidDate($date)) {
+            flash('error', 'A valid hearing date is required.');
+        } elseif ($time !== null && !isValidTime($time)) {
+            flash('error', 'Please enter a valid hearing time.');
+        } elseif ($caseClosed) {
+            flash('error', 'This case is already ' . $caseRow['case_status'] . '. Re-open it before scheduling a hearing.');
         } else {
             db()->prepare("INSERT INTO blotter_hearings (blotter_case_id, hearing_date, hearing_time, location, mediator, notes) VALUES (?,?,?,?,?,?)")
                 ->execute([$id, $date, $time, $location, $mediator, $notes]);
@@ -30,9 +44,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $hid = inputInt('hearing_id');
         $status = inputStr('status');
         if (in_array($status, ['Scheduled','Completed','Postponed','Cancelled'], true)) {
-            db()->prepare("UPDATE blotter_hearings SET status=? WHERE id=? AND blotter_case_id=?")->execute([$status, $hid, $id]);
-            auditLog('Blotter', 'HearingStatus:' . $status, $id);
-            flash('success', 'Hearing status updated.');
+            $upd = db()->prepare("UPDATE blotter_hearings SET status=? WHERE id=? AND blotter_case_id=?");
+            $upd->execute([$status, $hid, $id]);
+            if ($upd->rowCount() > 0 || recordExists('blotter_hearings', (int)$hid)) {
+                auditLog('Blotter', 'HearingStatus:' . $status, $id);
+                flash('success', 'Hearing status updated.');
+            } else {
+                flash('error', 'That hearing no longer exists.');
+            }
+        } else {
+            flash('error', 'Invalid hearing status.');
         }
     } elseif ($action === 'remarks') {
         requirePermission('blotter.edit');

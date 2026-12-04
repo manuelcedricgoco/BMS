@@ -2,6 +2,12 @@
 /** Expects: $pageTitle, requireCitizen() already called by the page. */
 $settings = systemSettings();
 $user = currentUser();
+$citizenNav = [
+    'citizen/dashboard.php'    => ['Dashboard', 'Dashboard'],
+    'citizen/certificates.php' => ['Certificate Requests', 'Certificates'],
+    'citizen/profile.php'      => ['My Profile', 'Profile'],
+];
+$currentScript = basename($_SERVER['SCRIPT_NAME'] ?? '');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -34,9 +40,9 @@ $user = currentUser();
     </div>
   </a>
   <nav class="hidden md:flex items-center gap-1 text-sm font-medium">
-    <a href="<?= e(url('citizen/dashboard.php')) ?>" class="px-3 py-2 rounded-lg text-gray-600 hover:bg-gray-100">Dashboard</a>
-    <a href="<?= e(url('citizen/certificates.php')) ?>" class="px-3 py-2 rounded-lg text-gray-600 hover:bg-gray-100">Certificate Requests</a>
-    <a href="<?= e(url('citizen/profile.php')) ?>" class="px-3 py-2 rounded-lg text-gray-600 hover:bg-gray-100">My Profile</a>
+    <?php foreach ($citizenNav as $path => [$label]): $on = basename($path) === $currentScript; ?>
+      <a href="<?= e(url($path)) ?>" class="px-3 py-2 rounded-lg <?= $on ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100' ?>"<?= $on ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
+    <?php endforeach; ?>
   </nav>
   <div class="flex items-center gap-3">
     <div class="hidden sm:block text-right leading-tight">
@@ -45,15 +51,15 @@ $user = currentUser();
     </div>
     <form method="POST" action="<?= e(url('logout.php')) ?>" id="logoutFormHeader">
       <?= csrfField() ?>
-      <a href="#" onclick="return confirmLogout(event)" class="w-9 h-9 flex items-center justify-center rounded-full text-red-600 hover:bg-red-50" title="Logout"><i class="fa-solid fa-arrow-right-from-bracket"></i></a>
+      <a href="#" onclick="return confirmLogout(event)" class="w-9 h-9 flex items-center justify-center rounded-full text-red-600 hover:bg-red-50" title="Logout" aria-label="Logout"><i class="fa-solid fa-arrow-right-from-bracket"></i></a>
     </form>
   </div>
 </header>
 
 <nav class="md:hidden flex items-center gap-1 text-xs font-medium bg-white border-b border-gray-100 px-2 py-1.5 overflow-x-auto">
-  <a href="<?= e(url('citizen/dashboard.php')) ?>" class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-100 whitespace-nowrap">Dashboard</a>
-  <a href="<?= e(url('citizen/certificates.php')) ?>" class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-100 whitespace-nowrap">Certificates</a>
-  <a href="<?= e(url('citizen/profile.php')) ?>" class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-100 whitespace-nowrap">Profile</a>
+  <?php foreach ($citizenNav as $path => [, $short]): $on = basename($path) === $currentScript; ?>
+    <a href="<?= e(url($path)) ?>" class="px-3 py-1.5 rounded-lg whitespace-nowrap <?= $on ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100' ?>"<?= $on ? ' aria-current="page"' : '' ?>><?= e($short) ?></a>
+  <?php endforeach; ?>
 </nav>
 
 <main class="max-w-5xl mx-auto p-4 md:p-6">

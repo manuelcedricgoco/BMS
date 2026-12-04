@@ -31,6 +31,14 @@ if (!$req) {
     die('Certificate request not found.');
 }
 
+// A certificate is an official document: it may only be generated once the
+// request has actually been approved. Previously any request — including
+// Pending, Rejected or Cancelled ones — could be printed and handed out.
+if (!in_array($req['status'], ['Approved', 'Ready for Pickup', 'Released'], true)) {
+    flash('error', 'Request ' . $req['request_number'] . ' is "' . $req['status'] . '". A certificate can only be printed after the request is approved.');
+    redirect(url('modules/certificates/index.php'));
+}
+
 $settings = systemSettings();
 
 auditLog('Certificates', 'Print', $id);

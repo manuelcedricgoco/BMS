@@ -19,6 +19,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
         if ($data['title'] === '' || $data['event_date'] === '') {
             flash('error', 'Title and date are required.');
+        } elseif (!isValidDate($data['event_date'])) {
+            flash('error', 'Please enter a valid event date.');
+        } elseif ($data['start_time'] !== null && !isValidTime($data['start_time'])) {
+            flash('error', 'Please enter a valid start time.');
+        } elseif (mb_strlen($data['title']) > 200) {
+            flash('error', 'Title must be 200 characters or fewer.');
         } elseif ($id && !recordExists('events', $id)) {
             flash('error', 'That event no longer exists.');
         } elseif ($id) {
@@ -77,7 +83,7 @@ require_once __DIR__ . '/../../includes/header.php';
           <td>
             <div class="flex gap-2">
               <?php if (userHasPermission('events.edit')): ?>
-                <button onclick='openModal(<?= json_encode($ev, JSON_HEX_APOS) ?>)' class="text-brand-600 hover:text-brand-800"><i class="fa-solid fa-pen"></i></button>
+                <button onclick="openModal(<?= e(jsonAttr($ev)) ?>)" class="text-brand-600 hover:text-brand-800"><i class="fa-solid fa-pen"></i></button>
               <?php endif; ?>
               <?php if ($ev['status'] === 'Upcoming' && userHasPermission('events.delete')): ?>
                 <form method="POST" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="id" value="<?= (int)$ev['id'] ?>">

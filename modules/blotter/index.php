@@ -20,6 +20,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $assignedOfficial = inputInt('assigned_official_id');
         if (!$complainantId || $incidentType === '' || $incidentDate === '') {
             flash('error', 'Complainant, incident type, and incident date are required.');
+        } elseif ($respondentId && $respondentId === $complainantId) {
+            flash('error', 'The complainant and respondent cannot be the same person.');
+        } elseif (!isValidDate($incidentDate) || $incidentDate > date('Y-m-d')) {
+            flash('error', 'Please enter a valid incident date (not in the future).');
+        } elseif (mb_strlen($incidentType) > 150) {
+            flash('error', 'Incident type must be 150 characters or fewer.');
         } else {
             $num = generateUniqueCode('blotter_cases', 'blotter_number', 'BLT', 5);
             try {
@@ -41,7 +47,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $status = inputStr('status');
         if (!recordExists('blotter_cases', $id)) {
             flash('error', 'That blotter case no longer exists.');
-        } elseif (in_array($status, $statuses, true) && $id) {
+        } elseif (!in_array($status, $statuses, true)) {
+            flash('error', 'Invalid case status.');
+        } else {
             db()->prepare("UPDATE blotter_cases SET case_status=? WHERE id=?")->execute([$status, $id]);
             auditLog('Blotter', 'StatusChange:' . $status, $id);
             flash('success', 'Case status updated to ' . $status . '.');
@@ -74,7 +82,7 @@ $conds = ['1=1'];
 $params = [];
 if ($q !== '') {
     $conds[] = "(bc.blotter_number LIKE ? OR bc.incident_type LIKE ? OR CONCAT(c.first_name,' ',c.last_name) LIKE ?)";
-    $params[] = "%$q%"; $params[] = "%$q%"; $params[] = "%$q%";
+    $params[] = likeParam($q); $params[] = likeParam($q); $params[] = likeParam($q);
 }
 if ($statusFilter !== '' && in_array($statusFilter, $statuses, true)) {
     $conds[] = "bc.case_status = ?"; $params[] = $statusFilter;
@@ -167,6 +175,7 @@ require_once __DIR__ . '/../../includes/header.php';
     </table></div>
     <?php endif; ?>
   </div>
+  <?= paginationLinks($p, ['q' => $q, 'status' => $statusFilter]) ?>
 </div>
 
 <div id="bcModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">

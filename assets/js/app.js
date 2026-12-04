@@ -53,7 +53,40 @@ document.addEventListener('DOMContentLoaded', () => {
   initDropdowns();
   initSidebarScrollMemory();
   initSidebarTooltips();
+  initModalDismiss();
 });
+
+/**
+ * Every module's add/edit dialog is a full-screen overlay element whose id
+ * ends in "Modal" and is shown by swapping `hidden` for `flex`. Give all of
+ * them consistent, expected dismissal: Escape key and a click on the dimmed
+ * backdrop (not inside the dialog card) both close the top-most open one.
+ */
+function initModalDismiss() {
+  const openModals = () => Array.from(document.querySelectorAll('[id$="Modal"].flex'));
+  const close = (m) => { m.classList.add('hidden'); m.classList.remove('flex'); };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const list = openModals();
+    if (list.length) close(list[list.length - 1]);
+  });
+  document.querySelectorAll('[id$="Modal"]').forEach(m => {
+    m.addEventListener('mousedown', (e) => { if (e.target === m) close(m); });
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+  });
+  // Focus the first field when a dialog opens, for keyboard users.
+  const observer = new MutationObserver((muts) => {
+    muts.forEach(mu => {
+      const m = mu.target;
+      if (m.classList.contains('flex')) {
+        const first = m.querySelector('input:not([type=hidden]):not([disabled]), select, textarea');
+        if (first && document.activeElement !== first) setTimeout(() => first.focus(), 30);
+      }
+    });
+  });
+  document.querySelectorAll('[id$="Modal"]').forEach(m => observer.observe(m, { attributes: true, attributeFilter: ['class'] }));
+}
 
 /**
  * Shows each nav link's label in a floating tooltip on hover, but only
@@ -193,12 +226,12 @@ function initNotifications() {
       return;
     }
     list.innerHTML = items.map(n => `
-      <a href="#" data-id="${n.id}" data-link="${n.link || ''}" class="notif-item flex gap-3 px-4 py-3 text-sm hover:bg-gray-50 ${n.is_read ? '' : 'bg-brand-50/60'}">
-        <span class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center shrink-0 mt-0.5"><i class="fa-solid ${n.icon || 'fa-bell'} text-xs"></i></span>
+      <a href="#" data-id="${Number(n.id)}" data-link="${escapeHtml(n.link || '')}" class="notif-item flex gap-3 px-4 py-3 text-sm hover:bg-gray-50 ${n.is_read ? '' : 'bg-brand-50/60'}">
+        <span class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center shrink-0 mt-0.5"><i class="fa-solid ${escapeHtml(n.icon || 'fa-bell')} text-xs"></i></span>
         <span class="min-w-0 flex-1">
           <span class="block font-medium text-gray-700 truncate">${n.title}</span>
           ${n.message ? `<span class="block text-gray-500 text-xs mt-0.5 line-clamp-2">${n.message}</span>` : ''}
-          <span class="block text-gray-400 text-[11px] mt-1">${n.time_ago}</span>
+          <span class="block text-gray-400 text-[11px] mt-1">${escapeHtml(n.time_ago)}</span>
         </span>
         ${n.is_read ? '' : '<span class="w-2 h-2 rounded-full bg-brand-600 shrink-0 mt-1.5"></span>'}
       </a>
@@ -236,8 +269,10 @@ function initNotifications() {
       body: `action=mark_read&id=${encodeURIComponent(id)}&csrf_token=${encodeURIComponent(window.CSRF_TOKEN)}`
     }).then(r => r.json()).then(data => {
       if (data.ok) renderBadge(data.unread);
-      if (link) window.location.href = link;
-      else loaded = false, load();
+    }).catch(() => {}).finally(() => {
+      // Only follow app-relative links (server-generated), never arbitrary URLs.
+      if (link && link.startsWith('/') && !link.startsWith('//')) window.location.href = link;
+      else { loaded = false; load(); }
     });
   });
 
@@ -253,7 +288,7 @@ function initNotifications() {
   // Keep the unread badge current in the background without opening the panel.
   load();
   setInterval(() => {
-    fetch(endpoint + '?action=list').then(r => r.json()).then(data => data.ok && renderBadge(data.unread)).catch(() => {});
+    fetch(endpoint + '?action=list&poll=1').then(r => r.json()).then(data => data.ok && renderBadge(data.unread)).catch(() => {});
   }, 60000);
 }
 
@@ -356,6 +391,7 @@ function confirmAction(evt, opts) {
 }
 
 function toast(icon, message) {
+  if (!hasSwal()) { return; }
   Swal.fire({
     toast: true,
     position: 'top-end',
@@ -393,7 +429,7 @@ function toast(icon, message) {
     data.results.forEach(group => {
       html += `<div class="px-3 pt-3 pb-1 text-[10.5px] font-bold tracking-wide text-gray-400 uppercase">${escapeHtml(group.category)}</div>`;
       group.items.forEach(item => {
-        html += `<a href="${item.url}" class="flex items-center justify-between gap-2 px-4 py-2 hover:bg-gray-50 text-sm">
+        html += `<a href="${escapeHtml(item.url)}" class="flex items-center justify-between gap-2 px-4 py-2 hover:bg-gray-50 text-sm">
           <span class="min-w-0">
             <span class="block font-medium text-gray-800 truncate">${escapeHtml(item.title)}</span>
             ${item.subtitle ? `<span class="block text-xs text-gray-400 truncate">${escapeHtml(item.subtitle)}</span>` : ''}

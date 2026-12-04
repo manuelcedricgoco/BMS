@@ -51,6 +51,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!recordExists('puroks', $id)) {
             flash('error', 'That purok no longer exists.');
         } else {
+            if ($action === 'archive') {
+                // An archived purok disappears from every purok picker, so it
+                // must not still hold active residents or households.
+                $c = db()->prepare("SELECT (SELECT COUNT(*) FROM residents WHERE purok_id=? AND resident_status='Active')
+                                         + (SELECT COUNT(*) FROM households WHERE purok_id=? AND status='Active')");
+                $c->execute([$id, $id]);
+                if ((int)$c->fetchColumn() > 0) {
+                    flash('error', 'This purok still has active residents or households. Move or archive them first.');
+                    redirect('index.php');
+                }
+            }
             $status = $action === 'archive' ? 'Archived' : 'Active';
             $archivedAt = $action === 'archive' ? 'NOW()' : 'NULL';
             db()->prepare("UPDATE puroks SET status=?, archived_at=" . $archivedAt . " WHERE id=?")->execute([$status, $id]);
@@ -84,17 +95,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     }
-    redirect('index.php' . (inputStr('q') ? '?q=' . urlencode(inputStr('q')) : ''));
+    redirect('index.php?' . http_build_query(array_filter(['q' => inputStr('q'), 'show' => inputStr('show')])));
 }
 
 // ---- List ----
 $q = inputStr('q');
+$showArchived = inputStr('show') === 'archived';
 $page = max(1, inputInt('page', 1));
-$where = "WHERE status != 'Archived'";
+$where = $showArchived ? "WHERE status = 'Archived'" : "WHERE status != 'Archived'";
 $params = [];
 if ($q !== '') {
-    $where = "WHERE (purok_name LIKE ? OR purok_number LIKE ? OR purok_leader LIKE ?) AND status != 'Archived'";
-    $params = ["%$q%", "%$q%", "%$q%"];
+    $where .= " AND (purok_name LIKE ? OR purok_number LIKE ? OR purok_leader LIKE ?)";
+    $params = [likeParam($q), likeParam($q), likeParam($q)];
 }
 $countStmt = db()->prepare("SELECT COUNT(*) c FROM puroks $where");
 $countStmt->execute($params);
@@ -119,10 +131,15 @@ require_once __DIR__ . '/../../includes/header.php';
   </div>
 
   <div class="card p-4">
-    <form method="GET" class="flex gap-2">
+    <form method="GET" class="flex flex-col sm:flex-row flex-wrap gap-2">
       <input type="text" name="q" value="<?= e($q) ?>" placeholder="Search puroks..."
-             class="w-full max-w-sm border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500">
-      <button class="btn btn-secondary"><i class="fa-solid fa-search"></i></button>
+             class="flex-1 min-w-0 sm:min-w-[200px] border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500">
+      <select name="show" class="border rounded-lg px-3 py-2 text-sm">
+        <option value="">Active puroks</option>
+        <option value="archived" <?= $showArchived ? 'selected' : '' ?>>Archived puroks</option>
+      </select>
+      <button class="btn btn-secondary justify-center"><i class="fa-solid fa-search"></i> Search</button>
+      <?php if ($q !== '' || $showArchived): ?><a href="index.php" class="btn btn-ghost justify-center">Clear</a><?php endif; ?>
     </form>
   </div>
 
@@ -146,16 +163,27 @@ require_once __DIR__ . '/../../includes/header.php';
             <td><span class="badge <?= statusBadgeClass($pk['status']) ?>"><?= e($pk['status']) ?></span></td>
             <td>
               <div class="flex items-center gap-2">
-                <?php if (userHasPermission('puroks.edit')): ?>
-                  <button onclick='openPurokModal(<?= json_encode($pk, JSON_HEX_APOS) ?>)' class="text-brand-600 hover:text-brand-800" title="Edit"><i class="fa-solid fa-pen"></i></button>
+                <?php if (userHasPermission('puroks.edit') && !$showArchived): ?>
+                  <button onclick="openPurokModal(<?= e(jsonAttr($pk)) ?>)" class="text-brand-600 hover:text-brand-800" title="Edit" aria-label="Edit purok"><i class="fa-solid fa-pen"></i></button>
                 <?php endif; ?>
                 <?php if (userHasPermission('puroks.delete')): ?>
                   <form method="POST" class="inline">
                     <?= csrfField() ?>
-                    <input type="hidden" name="action" value="archive">
+                    <input type="hidden" name="action" value="<?= $showArchived ? 'restore' : 'archive' ?>">
                     <input type="hidden" name="id" value="<?= (int)$pk['id'] ?>">
-                    <button type="submit" onclick="return confirmAction(event,{title:'Archive this purok?',text:'It will be moved to the archive. You can restore it later.',confirmText:'Archive'})" class="text-gray-500 hover:text-gray-700" title="Archive"><i class="fa-solid fa-box-archive"></i></button>
+                    <?php if ($showArchived): ?>
+                      <input type="hidden" name="show" value="archived">
+                      <button type="submit" onclick="return confirmAction(event,{title:'Restore this purok?',icon:'question',confirmText:'Restore'})" class="text-emerald-600 hover:text-emerald-800" title="Restore" aria-label="Restore purok"><i class="fa-solid fa-rotate-left"></i></button>
+                    <?php else: ?>
+                      <button type="submit" onclick="return confirmAction(event,{title:'Archive this purok?',text:'It will be moved to the archive. You can restore it later.',confirmText:'Archive'})" class="text-gray-500 hover:text-gray-700" title="Archive" aria-label="Archive purok"><i class="fa-solid fa-box-archive"></i></button>
+                    <?php endif; ?>
                   </form>
+                  <?php if ($showArchived): ?>
+                    <form method="POST" class="inline">
+                      <?= csrfField() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$pk['id'] ?>"><input type="hidden" name="show" value="archived">
+                      <button type="submit" onclick="return confirmAction(event,{title:'Permanently delete this purok?',text:'Only possible when no residents, households or businesses reference it. This cannot be undone.',danger:true,confirmText:'Delete'})" class="text-red-500 hover:text-red-700" title="Delete permanently" aria-label="Delete purok"><i class="fa-solid fa-trash"></i></button>
+                    </form>
+                  <?php endif; ?>
                 <?php endif; ?>
               </div>
             </td>
@@ -167,13 +195,7 @@ require_once __DIR__ . '/../../includes/header.php';
     <?php endif; ?>
   </div>
 
-  <?php if ($p['totalPages'] > 1): ?>
-    <div class="flex justify-center gap-1">
-      <?php for ($i = 1; $i <= $p['totalPages']; $i++): ?>
-        <a href="?page=<?= $i ?>&q=<?= urlencode($q) ?>" class="px-3 py-1.5 rounded-lg text-sm <?= $i === $p['page'] ? 'bg-brand-600 text-white' : 'bg-white border text-gray-600' ?>"><?= $i ?></a>
-      <?php endfor; ?>
-    </div>
-  <?php endif; ?>
+  <?= paginationLinks($p, ['q' => $q, 'show' => $showArchived ? 'archived' : '']) ?>
 </div>
 
 <!-- Modal -->

@@ -31,20 +31,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        $validationError = null;
         if ($data['title'] === '' || $data['content'] === '') {
-            flash('error', 'Title and content are required.');
+            $validationError = 'Title and content are required.';
+        } elseif (mb_strlen($data['title']) > 200 || ($data['category'] !== null && mb_strlen($data['category']) > 100)) {
+            $validationError = 'Title must be 200 characters or fewer and category 100 or fewer.';
+        } elseif ($data['expiration_date'] !== null && !isValidDate($data['expiration_date'])) {
+            $validationError = 'Please enter a valid expiration date.';
         } elseif ($uploadError) {
-            if ($newImagePath) deleteUpload($newImagePath);
-            flash('error', $uploadError);
+            $validationError = $uploadError;
         } elseif ($id && !recordExists('announcements', $id)) {
-            flash('error', 'That announcement no longer exists.');
+            $validationError = 'That announcement no longer exists.';
+        }
+
+        if ($validationError !== null) {
+            // Never leave a freshly uploaded file orphaned on disk when the save is rejected.
+            if ($newImagePath) deleteUpload($newImagePath);
+            flash('error', $validationError);
         } elseif ($id) {
-            if ($newImagePath || $removeImage) {
-                if (!empty($existing['image'])) deleteUpload($existing['image']);
-            }
             $data['image'] = $newImagePath ?: ($removeImage ? null : ($existing['image'] ?? null));
             db()->prepare("UPDATE announcements SET title=?, category=?, content=?, expiration_date=?, image=? WHERE id=?")
                 ->execute([...array_values($data), $id]);
+            // Remove the replaced image only after the row points at the new one.
+            if (($newImagePath || $removeImage) && !empty($existing['image'])) {
+                deleteUpload($existing['image']);
+            }
             auditLog('Announcements', 'Update', $id, null, $data);
             flash('success', 'Announcement updated.');
         } else {
@@ -124,7 +135,7 @@ require_once __DIR__ . '/../../includes/header.php';
             <td>
               <div class="flex items-center gap-2">
                 <?php if (userHasPermission('announcements.edit')): ?>
-                  <button onclick='openModal(<?= json_encode($a, JSON_HEX_APOS) ?>)' class="text-brand-600 hover:text-brand-800" title="Edit"><i class="fa-solid fa-pen"></i></button>
+                  <button onclick="openModal(<?= e(jsonAttr($a)) ?>)" class="text-brand-600 hover:text-brand-800" title="Edit"><i class="fa-solid fa-pen"></i></button>
                   <?php if ($a['status'] !== 'Published'): ?>
                     <form method="POST" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="publish"><input type="hidden" name="id" value="<?= (int)$a['id'] ?>">
                       <button type="submit" onclick="return confirmAction(event,{title:'Publish this announcement?',icon:'question',confirmText:'Publish'})" class="text-emerald-600 hover:text-emerald-800" title="Publish"><i class="fa-solid fa-bullhorn"></i></button>

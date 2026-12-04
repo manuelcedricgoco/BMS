@@ -23,7 +23,7 @@ function xlsxCellXml($value): string
     if (is_numeric($value) && !preg_match('/^0[0-9]/', (string)$value)) {
         return '<Cell><Data ss:Type="Number">' . htmlspecialchars((string)$value, ENT_XML1) . '</Data></Cell>';
     }
-    return '<Cell><Data ss:Type="String">' . htmlspecialchars((string)$value, ENT_XML1) . '</Data></Cell>';
+    return '<Cell><Data ss:Type="String">' . htmlspecialchars((string)spreadsheetSafe((string)$value), ENT_XML1) . '</Data></Cell>';
 }
 
 /**
